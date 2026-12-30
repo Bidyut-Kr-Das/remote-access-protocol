@@ -251,7 +251,13 @@ func (n *Node) Dial(ctx context.Context, id string) (net.Conn, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	c, err := n.ts.Dial(ctx, "tcp", netip.AddrPortFrom(p.TailscaleIPs[0], Port).String())
+	ip := p.TailscaleIPs[0]
+	for _, a := range p.TailscaleIPs {
+		if a.Is4() { // what Listen listens on
+			ip = a
+		}
+	}
+	c, err := n.ts.Dial(ctx, "tcp", netip.AddrPortFrom(ip, Port).String())
 	if err != nil {
 		return nil, errors.Join(ErrOffline, err)
 	}

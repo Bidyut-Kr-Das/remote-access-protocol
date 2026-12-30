@@ -70,7 +70,7 @@ type App struct {
 	set     *settings
 	guest   *guest
 	quiet   map[string]time.Time // addresses whose refusal was logged just now
-	left    guest                // the last one to leave, since then
+	left    guest                // the last one whose connection dropped, since then
 	phase   ui.Phase
 	fault   ui.Fault
 	target  string
@@ -307,7 +307,7 @@ func (a *App) serve(sig net.Conn, addr string, ready func()) {
 			if a.guest == g {
 				a.guest = nil
 			}
-			if g.conn != nil {
+			if g.conn != nil && errors.Is(g.conn.Err(), link.ErrLost) {
 				a.left = guest{addr: addr, since: time.Now()}
 			}
 			a.mu.Unlock()
@@ -361,6 +361,7 @@ func (a *App) claim(g *guest) error {
 		old.cancel()
 		if old.conn != nil {
 			go old.conn.Close()
+			a.left = guest{addr: g.addr, since: time.Now()}
 		}
 	}
 	a.guest = g

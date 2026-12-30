@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -121,12 +122,18 @@ func TestSession(t *testing.T) {
 	defer h.c.Close()
 	t.Logf("session up in %v, %s", time.Since(start).Round(time.Millisecond), b.Path(ctx, sig.RemoteAddr()))
 
-	aip, _ := a.ts.TailscaleIPs()
+	aip, aip6 := a.ts.TailscaleIPs()
 	_, port, _ := net.SplitHostPort(other.Addr().String())
 	short, done := context.WithTimeout(ctx, 2*time.Second)
 	if x, err := b.ts.Dial(short, "tcp", net.JoinHostPort(aip.String(), port)); err == nil {
 		x.Close()
 		t.Error("another local service is reachable through Tailscale")
+	}
+	done()
+	short, done = context.WithTimeout(ctx, 2*time.Second)
+	if x, err := b.ts.Dial(short, "tcp", net.JoinHostPort(aip6.String(), strconv.Itoa(Port))); err == nil {
+		x.Close()
+		t.Error("reachable over IPv6 too: a caller would get twice the tries")
 	}
 	done()
 

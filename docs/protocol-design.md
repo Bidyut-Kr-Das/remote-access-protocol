@@ -156,13 +156,13 @@ Not protected against:
 
 On one PC (AMD Radeon 780M), 12 to 16 s per run, so the numbers vary by run. Real use between two PCs may differ.
 
-The real thing: a moving 1080p picture through the real encoder and decoder (`go test -v -run OverBadLinks ./internal/host`, two runs).
+The real thing: a moving 1080p picture through the real encoder and decoder (`go test -v -run OverBadLinks ./internal/host`, six runs).
 
 | Link | First picture | fps | Delay p50 | p95 | Longest freeze | Size |
 |---|---|---|---|---|---|---|
-| 20 Mbps, 100 ms RTT, 2% loss | 1.4 s | 60 | 70 ms | 173 to 237 ms | 252 to 271 ms | 1920x1080 |
-| 1.5 Mbps, 60 ms RTT | 1.7 to 2.3 s | 20 | 90 ms | 147 to 155 ms | 260 ms | 1280x720 |
-| 400 kbps, 60 ms RTT | 5 to 7.5 s | 10 | 112 ms | 274 to 356 ms | 0.8 to 1.5 s | 960x544 |
+| 20 Mbps, 100 ms RTT, 2% loss | 1.3 to 1.5 s | 60 (44 in one run) | 72 ms | 173 to 237 ms | 140 to 271 ms | 1920x1080 |
+| 1.5 Mbps, 60 ms RTT | 1.7 to 2.6 s | 20 | 90 ms | 147 to 203 ms | 259 to 288 ms | 1280x720 |
+| 400 kbps, 60 ms RTT | 5 to 8 s | 7 to 12 | 110 ms | 240 to 550 ms | 0.8 to 1.5 s | 960x544 |
 
 Below about 500 kbps the first picture is slow, because the first keyframes are too large for the link.
 
