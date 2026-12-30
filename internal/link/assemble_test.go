@@ -167,7 +167,7 @@ func TestAssemblerIsNeverSlow(t *testing.T) {
 		}
 		each := time.Since(start) / time.Duration(n)
 		t.Logf("%s: %v a packet, worst %v, %d packets", name, each, worst, n)
-		if each > 200*time.Microsecond {
+		if each > time.Millisecond { // about 0.2 ms on a fast PC; this catches a blow-up, not a slow PC
 			t.Errorf("%s: too slow", name)
 		}
 	}

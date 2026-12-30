@@ -16,6 +16,8 @@ const (
 	queueHigh = 50 * time.Millisecond // packets wait this long somewhere: too fast
 	queueLow  = 25 * time.Millisecond
 	paceTimes = 2.5 // a frame leaves at this multiple of the estimate, so keyframes do not flood the link
+	paceLong  = 1.2 // the same once a burst has lasted paceBurst: slow links have room for little more
+	paceBurst = 100 * time.Millisecond
 	window    = 500 * time.Millisecond
 )
 
@@ -39,6 +41,7 @@ type rate struct {
 	acked  []arrival
 	fates  []fate // of the last second
 	paced  time.Time
+	burst  time.Time // since when packets have been waiting for each other
 	lastSN uint16
 	any    bool
 }
@@ -106,11 +109,15 @@ func (r *rate) Close() error                     { return nil }
 func (r *rate) pace(sn uint16, size int) time.Duration {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	perByte := time.Duration(float64(8*time.Millisecond) / (r.kbps * paceTimes))
 	now := r.now()
 	if r.paced.Before(now) {
-		r.paced = now
+		r.paced, r.burst = now, now
 	}
+	times := paceTimes
+	if now.Sub(r.burst) > paceBurst {
+		times = paceLong
+	}
+	perByte := time.Duration(float64(8*time.Millisecond) / (r.kbps * times))
 	r.paced = r.paced.Add(time.Duration(size) * perByte)
 	if r.any && !after(sn, r.lastSN) {
 		return 0
