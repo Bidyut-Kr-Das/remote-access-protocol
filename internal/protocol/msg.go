@@ -1,4 +1,4 @@
-// Package protocol implements the raphost/rapview wire framing and messages.
+// Package protocol defines the messages a viewer and a host exchange next to the video.
 package protocol
 
 import (
@@ -7,126 +7,152 @@ import (
 )
 
 const (
-	TypeChallenge   byte = 0x01
-	TypeHello       byte = 0x02
-	TypeOK          byte = 0x03
-	TypeDeny        byte = 0x04
-	TypeFrame       byte = 0x10
-	TypeMouseMove   byte = 0x20
-	TypeMouseButton byte = 0x21
-	TypeMouseWheel  byte = 0x22
-	TypeKey         byte = 0x23
-	TypeRelease     byte = 0x24
-	TypePing        byte = 0x30
-	TypePong        byte = 0x31
-	TypeAck         byte = 0x32
-	TypeClipboard   byte = 0x40
+	typeScreen    byte = 0x01
+	typeCursor    byte = 0x02
+	typeCursorPos byte = 0x03
+	typeBye       byte = 0x04
+	typeMouseMove byte = 0x20
+	typeButton    byte = 0x21
+	typeWheel     byte = 0x22
+	typeKey       byte = 0x23
+	typeRelease   byte = 0x24
+	typePing      byte = 0x30
+	typePong      byte = 0x31
+	typeClipboard byte = 0x40
 )
 
 const (
-	MaxLen            = 16 << 20
-	MaxClipboard      = 256 << 10
-	Version      byte = 2 // 2: frames are scaled sub-rects, not full host-size
+	MaxClipboard = 256 << 10
+	MaxCursor    = 128 // pixels a side
+	MaxMessage   = 1 + MaxClipboard
 )
 
-// Codec IDs go in Frame.Codec and OK.Codec; Codecs* are Hello bitmask bits (bit = 1<<(ID-1)).
-// The two sets coincide numerically for JPEG/H264 but are different kinds: never mix them.
-const (
-	CodecJPEG  byte = 1
-	CodecH264  byte = 2
-	CodecsJPEG byte = 1 << 0
-	CodecsH264 byte = 1 << 1
+var ErrBad = errors.New("protocol: bad message")
+
+// Msg is one message. The first byte on the wire is its type.
+type Msg interface{ append([]byte) []byte }
+
+type (
+	// Screen is the size of the host's screen; mouse positions use it.
+	Screen struct{ W, H uint16 }
+	// Cursor is the host's pointer picture, premultiplied RGBA.
+	Cursor struct {
+		HotX, HotY, W, H byte
+		Pix              []byte
+	}
+	// CursorPos is where the host's own pointer is, for when someone moves it there.
+	CursorPos struct {
+		X, Y    uint16
+		Visible bool
+	}
+	// Bye says the host ended the session on purpose: do not reconnect.
+	Bye struct{}
+
+	MouseMove struct{ X, Y uint16 }
+	Button    struct {
+		N    byte // 1 left, 2 right, 3 middle, 4 back, 5 forward
+		Down bool
+	}
+	Wheel struct{ DX, DY int16 }
+	Key   struct {
+		VK   uint16
+		Down bool
+	}
+	Release struct{} // lift everything held
+
+	Ping      struct{ T uint64 }
+	Pong      struct{ T uint64 }
+	Clipboard struct{ Text string }
 )
-
-var (
-	ErrOversize    = errors.New("protocol: message too large")
-	ErrUnknownType = errors.New("protocol: unknown message type")
-)
-
-// Msg is a protocol message; Marshal returns the payload only.
-type Msg interface {
-	Type() byte
-	Marshal() []byte
-}
-
-type Challenge struct{ Nonce [32]byte }
-type Hello struct {
-	Version byte
-	Hash    [32]byte
-	Codecs  byte // optional trailing byte: codecs the viewer decodes; 0 = absent (old viewer, JPEG only)
-}
-type OK struct {
-	W, H  uint16
-	Codec byte // optional trailing byte: codec the host chose; 0 = absent (old host, JPEG)
-}
-type Deny struct{}
-type Frame struct {
-	X, Y, W, H uint16
-	Codec      byte
-	Data       []byte
-}
-type MouseMove struct{ X, Y uint16 }
-type MouseButton struct{ Button, Down byte }
-type MouseWheel struct{ Delta int16 }
-type Key struct {
-	VK   uint16
-	Down byte
-}
-type Release struct{}
-type Ping struct{}
-type Pong struct{}
-
-// Ack is sent by the viewer once it has drawn a frame; the host sends the next frame only after it.
-type Ack struct{}
-
-// Clipboard carries UTF-8 text; either side sends it when its local clipboard changes.
-type Clipboard struct{ Text string }
-
-func (Challenge) Type() byte   { return TypeChallenge }
-func (Hello) Type() byte       { return TypeHello }
-func (OK) Type() byte          { return TypeOK }
-func (Deny) Type() byte        { return TypeDeny }
-func (Frame) Type() byte       { return TypeFrame }
-func (MouseMove) Type() byte   { return TypeMouseMove }
-func (MouseButton) Type() byte { return TypeMouseButton }
-func (MouseWheel) Type() byte  { return TypeMouseWheel }
-func (Key) Type() byte         { return TypeKey }
-func (Release) Type() byte     { return TypeRelease }
-func (Ping) Type() byte        { return TypePing }
-func (Pong) Type() byte        { return TypePong }
-func (Ack) Type() byte         { return TypeAck }
-func (Clipboard) Type() byte   { return TypeClipboard }
 
 var be = binary.BigEndian
 
-func (m Challenge) Marshal() []byte { return m.Nonce[:] }
-func (m Hello) Marshal() []byte     { return appendOpt(append([]byte{m.Version}, m.Hash[:]...), m.Codecs) }
-func (m OK) Marshal() []byte {
-	return appendOpt(be.AppendUint16(be.AppendUint16(nil, m.W), m.H), m.Codec)
+func flag(b bool) byte {
+	if b {
+		return 1
+	}
+	return 0
 }
-func (Deny) Marshal() []byte { return nil }
 
-// appendOpt appends an optional trailing byte; 0 is left off so old-format bytes stay identical.
-func appendOpt(b []byte, v byte) []byte {
-	if v == 0 {
-		return b
+func u16s(b []byte, v ...uint16) []byte {
+	for _, x := range v {
+		b = be.AppendUint16(b, x)
 	}
-	return append(b, v)
+	return b
 }
-func (m Frame) Marshal() []byte {
-	b := make([]byte, 0, 9+len(m.Data))
-	for _, v := range []uint16{m.X, m.Y, m.W, m.H} {
-		b = be.AppendUint16(b, v)
+
+func (m Screen) append(b []byte) []byte { return u16s(append(b, typeScreen), m.W, m.H) }
+func (m Cursor) append(b []byte) []byte {
+	return append(append(b, typeCursor, m.HotX, m.HotY, m.W, m.H), m.Pix...)
+}
+func (m CursorPos) append(b []byte) []byte {
+	return append(u16s(append(b, typeCursorPos), m.X, m.Y), flag(m.Visible))
+}
+func (Bye) append(b []byte) []byte         { return append(b, typeBye) }
+func (m MouseMove) append(b []byte) []byte { return u16s(append(b, typeMouseMove), m.X, m.Y) }
+func (m Button) append(b []byte) []byte    { return append(b, typeButton, m.N, flag(m.Down)) }
+func (m Wheel) append(b []byte) []byte {
+	return u16s(append(b, typeWheel), uint16(m.DX), uint16(m.DY))
+}
+func (m Key) append(b []byte) []byte       { return append(u16s(append(b, typeKey), m.VK), flag(m.Down)) }
+func (Release) append(b []byte) []byte     { return append(b, typeRelease) }
+func (m Ping) append(b []byte) []byte      { return be.AppendUint64(append(b, typePing), m.T) }
+func (m Pong) append(b []byte) []byte      { return be.AppendUint64(append(b, typePong), m.T) }
+func (m Clipboard) append(b []byte) []byte { return append(append(b, typeClipboard), m.Text...) }
+
+func Marshal(m Msg) []byte { return m.append(nil) }
+
+var sizes = map[byte]int{typeScreen: 4, typeCursorPos: 5, typeBye: 0, typeMouseMove: 4, typeButton: 2,
+	typeWheel: 4, typeKey: 3, typeRelease: 0, typePing: 8, typePong: 8}
+
+// Unmarshal checks everything: the bytes come from another PC. It does not keep b.
+func Unmarshal(b []byte) (Msg, error) {
+	if len(b) == 0 || len(b) > MaxMessage {
+		return nil, ErrBad
 	}
-	b = append(b, m.Codec)
-	return append(b, m.Data...)
+	t, p := b[0], b[1:]
+	if n, fixed := sizes[t]; fixed && len(p) != n {
+		return nil, ErrBad
+	}
+	switch t {
+	case typeScreen:
+		return Screen{be.Uint16(p), be.Uint16(p[2:])}, nil
+	case typeCursor:
+		if len(p) < 4 {
+			return nil, ErrBad
+		}
+		m := Cursor{HotX: p[0], HotY: p[1], W: p[2], H: p[3]}
+		if m.W == 0 || m.H == 0 || m.W > MaxCursor || m.H > MaxCursor || len(p)-4 != 4*int(m.W)*int(m.H) {
+			return nil, ErrBad
+		}
+		m.Pix = append([]byte(nil), p[4:]...)
+		return m, nil
+	case typeCursorPos:
+		return CursorPos{be.Uint16(p), be.Uint16(p[2:]), p[4] != 0}, nil
+	case typeBye:
+		return Bye{}, nil
+	case typeMouseMove:
+		return MouseMove{be.Uint16(p), be.Uint16(p[2:])}, nil
+	case typeButton:
+		if p[0] < 1 || p[0] > 5 {
+			return nil, ErrBad
+		}
+		return Button{p[0], p[1] != 0}, nil
+	case typeWheel:
+		return Wheel{int16(be.Uint16(p)), int16(be.Uint16(p[2:]))}, nil
+	case typeKey:
+		if vk := be.Uint16(p); vk == 0 || vk > 0xFE {
+			return nil, ErrBad
+		}
+		return Key{be.Uint16(p), p[2] != 0}, nil
+	case typeRelease:
+		return Release{}, nil
+	case typePing:
+		return Ping{be.Uint64(p)}, nil
+	case typePong:
+		return Pong{be.Uint64(p)}, nil
+	case typeClipboard:
+		return Clipboard{string(p)}, nil
+	}
+	return nil, ErrBad
 }
-func (m MouseMove) Marshal() []byte   { return be.AppendUint16(be.AppendUint16(nil, m.X), m.Y) }
-func (m MouseButton) Marshal() []byte { return []byte{m.Button, m.Down} }
-func (m MouseWheel) Marshal() []byte  { return be.AppendUint16(nil, uint16(m.Delta)) }
-func (m Key) Marshal() []byte         { return append(be.AppendUint16(nil, m.VK), m.Down) }
-func (Release) Marshal() []byte       { return nil }
-func (Ping) Marshal() []byte          { return nil }
-func (Pong) Marshal() []byte          { return nil }
-func (Ack) Marshal() []byte           { return nil }
-func (m Clipboard) Marshal() []byte   { return []byte(m.Text) }
