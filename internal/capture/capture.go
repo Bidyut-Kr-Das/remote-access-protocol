@@ -40,7 +40,7 @@ func ScreenSize() (w, h uint16, err error) {
 	return dims(screenshot.GetDisplayBounds(primary()))
 }
 
-// dxgiGrabber is a DXGI desktop duplicator for display 0 (dxgi_windows.go fills it in).
+// dxgiGrabber is a DXGI desktop duplicator for the primary display (dxgi_windows.go fills it in).
 type dxgiGrabber struct {
 	rect  image.Rectangle
 	frame func(dst *image.RGBA) error // errNoNewFrame when nothing changed since the last call
@@ -49,12 +49,12 @@ type dxgiGrabber struct {
 
 func (g *dxgiGrabber) grab(dst *image.RGBA) error { return g.frame(dst) }
 
-var (
-	errNoNewFrame     = errors.New("capture: no new DXGI frame")
-	errBoundsMismatch = errors.New("capture: DXGI output is not display 0") // permanent: stop retrying
-)
+var errNoNewFrame = errors.New("capture: no new DXGI frame")
 
-const dxgiRetryEvery = 2 * time.Second
+const (
+	dxgiRetryEvery = 2 * time.Second
+	dxgiRetryMax   = 10 * time.Second // where it never works, trying costs a dropped frame or two
+)
 
 // Test seams.
 var (
@@ -69,31 +69,29 @@ var (
 	dxgiBuf        *image.RGBA // holds the last DXGI frame
 	dxgiOK         bool        // dxgiBuf holds a frame from the current dxgi
 	dxgiRetry      time.Time   // no DXGI init before this
-	dxgiNever      bool        // DXGI can never match display 0: GDI for the process
+	dxgiFails      int         // inits failed in a row
 	dxgiFailLogged bool        // init failure already logged since DXGI last worked
 	gdiLast        *image.RGBA // the last GDI picture, to tell whether the screen changed
 )
 
 // Grab captures the primary display, through DXGI Desktop Duplication when it works and GDI
-// otherwise (UAC/secure desktop, lock screen, unsupported GPU), retrying DXGI at most every 2 s.
+// otherwise (UAC/secure desktop, lock screen, unsupported GPU), retrying DXGI every 2 to 10 s.
 // changed is false when the picture is the same as at the last call. The result is only valid until
 // the next Grab: a DXGI result is the same reused buffer every call.
 func Grab() (img *image.RGBA, changed bool, err error) {
 	dxgiMu.Lock()
 	defer dxgiMu.Unlock()
-	if dxgi == nil && !dxgiNever && !now().Before(dxgiRetry) {
+	if dxgi == nil && !now().Before(dxgiRetry) {
 		g, err := newDXGIFn()
 		if err != nil {
-			if errors.Is(err, errBoundsMismatch) {
-				dxgiNever = true
-				log.Printf("capture: DXGI unusable, using GDI permanently: %v", err)
-			} else if !dxgiFailLogged {
+			if !dxgiFailLogged {
 				log.Printf("capture: DXGI unavailable, using GDI: %v", err)
 			}
 			dxgiFailLogged = true
-			dxgiRetry = now().Add(dxgiRetryEvery)
+			dxgiFails++
+			dxgiRetry = now().Add(min(time.Duration(dxgiFails)*dxgiRetryEvery, dxgiRetryMax))
 		} else {
-			dxgiFailLogged = false
+			dxgiFailLogged, dxgiFails = false, 0
 			log.Print("capture: using DXGI")
 			dxgi, dxgiOK = g, false
 			if dxgiBuf == nil || dxgiBuf.Rect != g.rect {

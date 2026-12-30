@@ -26,9 +26,11 @@ func TestGrabFallsBackToGDI(t *testing.T) {
 			{time.Second, nil, nil, "gdi", 1, 0},
 			{2 * time.Second, nil, nil, "dxgi", 2, 0},
 		}},
-		{"bounds mismatch stops retrying", []step{
-			{0, errBoundsMismatch, nil, "gdi", 1, 0},
-			{time.Minute, nil, nil, "gdi", 1, 0},
+		{"retries get rarer", []step{
+			{0, fail, nil, "gdi", 1, 0},
+			{2 * time.Second, fail, nil, "gdi", 2, 0},
+			{5 * time.Second, nil, nil, "gdi", 2, 0},
+			{6 * time.Second, nil, nil, "dxgi", 3, 0},
 		}},
 		{"still screen serves cached frame", []step{
 			{0, nil, nil, "dxgi", 1, 0},
@@ -69,7 +71,7 @@ func TestGrabFallsBackToGDI(t *testing.T) {
 		}
 		gdiGrab = func() (*image.RGBA, error) { return gdiImg, nil }
 		now = func() time.Time { return clock }
-		dxgi, dxgiOK, dxgiRetry, dxgiBuf, dxgiNever, dxgiFailLogged = nil, false, time.Time{}, nil, false, false
+		dxgi, dxgiOK, dxgiRetry, dxgiBuf, dxgiFails, dxgiFailLogged = nil, false, time.Time{}, nil, 0, false
 		gdiLast = nil
 		for i, s := range c.steps {
 			cur, clock = s, t0.Add(s.at)
@@ -85,15 +87,15 @@ func TestGrabFallsBackToGDI(t *testing.T) {
 			}
 		}
 		newDXGIFn, gdiGrab, now = oldNew, oldGDI, oldNow
-		dxgi, dxgiOK, dxgiRetry, dxgiBuf, dxgiNever, dxgiFailLogged = nil, false, time.Time{}, nil, false, false
+		dxgi, dxgiOK, dxgiRetry, dxgiBuf, dxgiFails, dxgiFailLogged = nil, false, time.Time{}, nil, 0, false
 		gdiLast = nil
 	}
 }
 
 func TestGrabReportsUnchanged(t *testing.T) {
 	oldGDI := gdiGrab
-	defer func() { gdiGrab, dxgiNever, gdiLast = oldGDI, false, nil }()
-	dxgi, dxgiNever, gdiLast = nil, true, nil
+	defer func() { gdiGrab, dxgiRetry, gdiLast = oldGDI, time.Time{}, nil }()
+	dxgi, dxgiRetry, gdiLast = nil, now().Add(time.Hour), nil
 	pix := byte(1)
 	gdiGrab = func() (*image.RGBA, error) {
 		m := image.NewRGBA(image.Rect(0, 0, 2, 2))
