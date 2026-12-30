@@ -1,250 +1,268 @@
-<div align="center">
+# RAP
 
-# Remote Access Protocol (RAP)
+RAP lets you see and control one of your Windows PCs from another, a bit like AnyDesk, for your own PCs. It is one app, and it connects through your own [Tailscale](https://tailscale.com) account, so there is no server to rent.
 
-**Control one Windows PC from another over a small, readable wire protocol.**
+![The RAP window: this PC's ID and password on the left, a form to connect to another PC on the right](docs/images/main.png)
 
-[![Latest release](https://img.shields.io/github/v/release/Bidyut-Kr-Das/remote-access-protocol?display_name=tag&sort=semver&style=flat-square&color=22d3ee)](https://github.com/Bidyut-Kr-Das/remote-access-protocol/releases/latest)
-[![Build](https://img.shields.io/github/actions/workflow/status/Bidyut-Kr-Das/remote-access-protocol/release.yml?branch=main&style=flat-square&label=build)](https://github.com/Bidyut-Kr-Das/remote-access-protocol/actions/workflows/release.yml)
-[![Go version](https://img.shields.io/github/go-mod/go-version/Bidyut-Kr-Das/remote-access-protocol?style=flat-square&color=00ADD8)](go.mod)
-[![Platform](https://img.shields.io/badge/platform-Windows-0078D6?style=flat-square&logo=windows)](#requirements)
-
-[![Tech](https://skillicons.dev/icons?i=go,windows,githubactions)](#building-from-source)
-
-</div>
-
----
-
-## What it is
-
-RAP is a remote-control tool for Windows, made of two programs and one custom protocol (v1):
-
-| Binary | Runs on | Job |
-|---|---|---|
-| `raphost.exe` | **PC B**, the one being controlled | Shares its primary screen and replays the mouse and keyboard input it receives |
-| `rapview.exe` | **PC A**, the one you sit at | Opens a window showing B's screen and forwards your input to B |
-
-It works directly on a LAN, or over the internet using the built-in Tailscale support (the `-tsnet` flag) or a separately installed Tailscale or ZeroTier overlay network. Everything runs over **one TCP connection per session**, and the full wire format is in [`docs/protocol-design.md`](docs/protocol-design.md).
-
-## Features
-
-- **Live screen**: the host captures its primary display every 100 ms and sends it as a JPEG (quality 70). If the previous frame is still sending, that tick is skipped instead of queued, so a slow link gets choppy rather than delayed.
-- **Full input forwarding**: mouse move, left/right/middle buttons, wheel, and keyboard (including auto-repeat for held keys). Clicks land where you point, even when the window is resized; the aspect ratio is kept.
-- **Capture toggle**: `Ctrl+Alt+Home` switches between CAPTURED (input goes to B) and RELEASED (input stays on A; B is view-only). Releasing lifts every key and button still held on B.
-- **Clipboard text sync** in both directions, in both capture modes: text up to 256 KB, appearing on the other PC within about half a second, with no ping-pong re-copies.
-- **Password auth**: challenge-response (`sha256(password || nonce)`), the password itself never crosses the wire. Three wrong passwords lock an IP out for 60 seconds.
-- **One session at a time**: a second viewer is refused while one is connected.
-- **Keepalive**: the viewer pings every 2 s; 6 s of silence ends the session on either side, and the host releases any held input.
-- **DPI aware**: the host uses per-monitor DPI awareness, so capture and input use physical pixels.
-
-## Download
+## Download and install
 
 <!-- release:start -->
-**Latest release: [`v2.0.0`](https://github.com/Bidyut-Kr-Das/remote-access-protocol/releases/tag/v2.0.0)** (2026-11-11) · [release notes](https://github.com/Bidyut-Kr-Das/remote-access-protocol/releases/tag/v2.0.0) · [raphost.exe](https://github.com/Bidyut-Kr-Das/remote-access-protocol/releases/download/v2.0.0/raphost.exe) · [rapview.exe](https://github.com/Bidyut-Kr-Das/remote-access-protocol/releases/download/v2.0.0/rapview.exe)
+**v3.0.0 is not released yet.** Until it is, the [releases page](https://github.com/Bidyut-Kr-Das/remote-access-protocol/releases) only has the older v1 and v2 programs, which this page does not describe.
 <!-- release:end -->
 
-These links always point at the newest release:
+You need Windows 10 (version 1809 or later) or Windows 11, 64-bit, on both PCs.
 
-- [**Download latest release**](https://github.com/Bidyut-Kr-Das/remote-access-protocol/releases/latest)
-- [`raphost.exe`](https://github.com/Bidyut-Kr-Das/remote-access-protocol/releases/latest/download/raphost.exe) (for PC B, the controlled PC)
-- [`rapview.exe`](https://github.com/Bidyut-Kr-Das/remote-access-protocol/releases/latest/download/rapview.exe) (for PC A, the PC you sit at)
+A v3 release has three files. Pick the installer or the portable app:
+
+| File | What it is |
+|---|---|
+| `RAP-Setup-<version>.exe` | Installer. Installs for your user only, so it does not ask for administrator rights. It can add a desktop shortcut and start RAP when you sign in to Windows. |
+| `rap.exe` | Portable app. Put it anywhere and run it. It still keeps its settings in `%LocalAppData%\RAP`. |
+| `SHA256SUMS.txt` | Checksums of the two files above. |
+
+### Windows will warn you
+
+The files are not code-signed. Windows SmartScreen may say "Windows protected your PC". Check the file first (below), then choose **More info** and **Run anyway**.
+
+### Check your download
+
+In PowerShell, in the folder with the files (use the version you downloaded):
+
+```powershell
+Get-FileHash .\RAP-Setup-3.0.0.exe -Algorithm SHA256
+Get-Content .\SHA256SUMS.txt
+```
+
+The long code from the first command must match the line for that file in the second. Capital and small letters do not matter.
+
+If you have the [GitHub CLI](https://cli.github.com), you can also check that the file was built by this project's release workflow:
+
+```powershell
+gh attestation verify .\RAP-Setup-3.0.0.exe --repo Bidyut-Kr-Das/remote-access-protocol
+```
+
+## First start
+
+Do this once on **each** PC:
+
+1. Open RAP.
+2. Press **Sign in to Tailscale**. Your browser opens.
+3. Sign in. Use the **same account** on both PCs.
+
+Tailscale is a service that makes a private, encrypted network between your own devices, also when they are in different places. It is built into RAP, so you do not install anything else. A free Tailscale account (the Personal plan) is enough.
+
+Each PC shows up in your Tailscale account as a device named `rap-<its 9-digit ID>`.
+
+The same account means the same Tailscale user. Another person in your Tailscale network, a device shared with you, or a tagged device cannot connect.
+
+## Connect to another PC
+
+1. On the other PC, open RAP and read its **ID** (9 digits) and **Password** (like `abcd-2345`).
+2. On your PC, type them under **Connect** and press **Connect**. Capitals and the dash in the password do not matter.
+
+Both have a copy button, so you can send them to yourself or to the person at the other PC.
+
+The **Saved PCs** tab keeps up to 3 PCs you have connected to. You can name them. Passwords are not saved: you type the password each time. Named PCs are never pushed out, so if all 3 have names, a new PC is not added until you remove one.
+
+If the connection drops, the window shows **Reconnecting** and keeps trying. Close the window to stop.
+
+Text you copy on one PC can be pasted on the other (text only, up to 256 KB).
+
+## When someone views your PC
+
+![The RAP window while being viewed: a teal panel with the viewer's ID, time connected, delay and a Disconnect them button](docs/images/shared.png)
+
+The left side of RAP turns teal. It shows who is connected, for how long, and the delay. Press **Disconnect them** to end it.
+
+Windows also shows a notification when someone connects, even if the window is closed. If you turned notifications off, or Do not disturb is on, look at the window or the log instead.
+
+- **Sharing switch.** Turn it off and nobody can connect to this PC. While someone is connected the switch is not in the window: right-click the tray icon and untick **Share this PC**, which also disconnects them.
+- **New password.** RAP makes the password for you. The round-arrow button makes a new one. It does not disconnect anyone, and it is hidden while someone is connected. To shut a person out: disconnect them first, then make a new password or turn sharing off.
+
+While a session is running, RAP keeps the shared PC and its screen from going to sleep.
+
+## Tray icon and starting with Windows
+
+Closing the window does not quit RAP. It stays next to the clock and can still be reached. Click the tray icon to open the window. Right-click it for **Open RAP**, **Share this PC** and **Quit**. A **Get RAP** line appears there when a newer release exists.
+
+To start RAP with Windows, tick **Start RAP when I sign in to Windows** in the installer (it is off by default). It then starts hidden in the tray. With the portable `rap.exe`, make your own startup shortcut, with `-hidden` after the file name if you want it to start in the tray.
+
+**The other PC must be on, signed in to Windows, unlocked and awake, with RAP running.** RAP cannot wake it or sign in for you. Set its Windows power settings so it does not go to sleep on its own.
+
+## Keyboard and mouse while viewing
+
+While the viewing window is in front, your mouse and keyboard work on the other PC. This includes the Windows key, Alt+Tab and Alt+F4.
+
+RAP itself keeps only these two on your PC:
+
+| Keys | What happens on your PC |
+|---|---|
+| **F11** | Full screen on and off |
+| **Ctrl+Alt+Del** | Your own Windows security screen. You cannot send it to the other PC. |
+
+**To leave:** press F11 if you are in full screen, then close the window with its **X** button. That ends the session. To use your own PC without ending it, click outside the window or minimise it.
+
+## Security
+
+- **Only your own Tailscale account can reach your PC.** RAP listens only inside Tailscale, never on your local network or the open internet.
+- **A password on top of that.** The password is never sent. Each side proves that it knows it (using a method called CPace), so someone who records the traffic cannot try passwords against it later.
+- **Guessing is slowed down.** 5 wrong passwords from one device, or 30 from all devices together, lock further tries until 1 minute passes without a counted try.
+- **Encrypted from end to end**, including when the traffic goes through a Tailscale relay.
+- **Settings** are in `%LocalAppData%\RAP\settings.json`: the ID, the sharing switch, saved PCs and the password. Only the password is encrypted, with Windows data protection for your Windows user on that PC. The rest of that file, and your Tailscale sign-in in `%LocalAppData%\RAP\tailscale`, are ordinary files in your user profile.
+- **What RAP sends elsewhere:** it talks to Tailscale (with Tailscale's log upload turned off), and release builds ask GitHub once a day whether there is a newer version. Nothing is downloaded or installed by itself.
+
+It does **not** protect you against:
+
+- Someone who controls a device on your Tailscale account **and** knows the password. They get full control as your Windows user.
+- Malware, or another person, on either PC. Programs running as your Windows user can read what you can read, including the password. During a session the clipboard is shared both ways.
+- A device on your account that keeps guessing wrong on purpose, to lock everyone out for a while.
+
+So protect your Tailscale account well, and keep the password private.
+
+## Limits of v3.0
+
+- You cannot click administrator (UAC) prompts, use windows that run as administrator, or type on the lock screen or sign-in screen.
+- No audio.
+- No file transfer. The clipboard carries text only.
+- One viewer at a time.
+- Main screen only.
+- Windows only.
+- No connecting to PCs outside your own Tailscale account.
+- v3 does not talk to v2.
+
+## Troubleshooting
+
+| You see | Try this |
+|---|---|
+| "That PC is offline" | Check the ID. On the other PC: is it on and awake, is RAP running, is **Sharing** on, does it say "Tailscale connected", and is it the same account? |
+| "Wrong password" | Read the password again on the other PC. It may have been changed there. |
+| "Too many wrong passwords" | Wait a minute. |
+| "Someone else is connected to that PC" | Only one viewer at a time. |
+| "Could not connect" | Check the internet on both PCs. Check that both run the same version of RAP. |
+| "Signed out" after months of use | Tailscale sign-ins expire, by default after 180 days. Press **Sign in to Tailscale** again. See below to turn expiry off. |
+| Slow or jerky picture | Check whether the connection is direct or relayed (below). |
+| Black or frozen picture, or RAP logs `host: encoder:` errors | Try software encoding (below). |
+
+### Stop the sign-in from expiring
+
+Open the [Machines page](https://console.tailscale.com/admin/machines) of the Tailscale admin console, open the menu of the `rap-<ID>` device and choose **Disable key expiry**. A PC with expiry off stays signed in until you remove it, so do this only for PCs you trust. See [Tailscale's page on key expiry](https://tailscale.com/docs/features/access-control/key-expiry).
+
+### Read the log
+
+The log is `%LocalAppData%\RAP\rap.log` (paste that into the File Explorer address bar; the older part is `rap.log.1`). It contains RAP IDs and device names, so look it over before you share it.
+
+When a session starts or reconnects, the viewing PC logs `connected to <id>, direct` or `connected to <id>, relayed through <region>`. The shared PC logs `<name> (<id>) is viewing this PC, ...` with the same ending. **Direct** is the fast path. **Relayed** means a Tailscale relay is carrying the traffic, which is slower. The line shows the path at that moment only; Tailscale can change it later.
+
+During a session the shared PC also writes a `host:` line every 2 seconds with the picture size, frames per second, link speed, round-trip time and encoder (`h264-hardware` or `h264-software`).
+
+### Force software encoding
+
+This matters on the **shared** PC. Quit RAP from its tray icon first, then in PowerShell:
+
+```powershell
+$env:RAP_SOFTWARE_CODEC='1'; & "$env:LOCALAPPDATA\Programs\RAP\rap.exe"
+```
+
+For the portable app, use the path to your `rap.exe`. It lasts until you quit RAP.
+
+## Upgrading from v2
+
+v2 was two programs, `raphost.exe` and `rapview.exe`. v3 replaces both with RAP, and the two versions cannot talk to each other, so upgrade both PCs.
+
+1. Stop the old programs and delete `raphost.exe` and `rapview.exe`, along with any shortcut or startup entry you made for them.
+2. Install v3 and sign in.
+3. Optional: in the Tailscale [Machines page](https://console.tailscale.com/admin/machines), remove the old devices. They are named `rap-<computer name>` and `rapview-<computer name>`. Keep the ones named `rap-` followed by 9 digits: those are v3.
+4. Optional: delete the old sign-in folders `%AppData%\tsnet-raphost` and `%AppData%\tsnet-rapview`.
 
 ## How it works
 
-<p align="center">
-  <img src="docs/diagrams/architecture.svg" alt="RAP architecture: rapview on PC A and raphost on PC B share one TCP session carrying frames, input and clipboard text" width="100%">
-</p>
+Both PCs run the same `rap.exe`. The viewer finds the other PC by its ID among your Tailscale devices, proves the password over a short TCP connection, and then video, input and clipboard travel over WebRTC on UDP. All of it runs inside Tailscale. The screen is sent as H.264 video, and its size and frame rate follow the speed of the link.
 
-On the **host**, three goroutines share the connection: a capture loop (screenshot, JPEG encode, hand off to a single sender), a clipboard poller, and the read loop, which answers pings, applies clipboard text, and passes input to the `SendInput` injector. On the **viewer**, a reader goroutine decodes frames into a backing image that the ebiten window draws, while the window's update loop turns your keys and mouse into protocol messages.
-
-<p align="center">
-  <img src="docs/diagrams/session-sequence.svg" alt="RAP session sequence: challenge, hello, OK, then a loop of frames, input, release, ping/pong and clipboard messages" width="100%">
-</p>
-
-A session starts with a challenge-response handshake. The host sends a random 32-byte nonce, the viewer answers with the protocol version and `sha256(password || nonce)`, and the host replies with `OK` plus its screen size, or `DENY`. After that, frames, input, keepalive and clipboard messages share the same connection until either side closes it.
-
-Diagram sources (editable HTML) live in [`docs/diagrams/`](docs/diagrams/).
-
-## Quick start
-
-### Requirements
-
-- Windows on both PCs.
-- One of the following ways for the two PCs to reach each other:
-  - both on the same LAN, or
-  - a free Tailscale account for the built-in `-tsnet` mode, with both PCs signed into the same account (nothing else to install; see [Internet use](#internet-use-built-in-tailscale)), or
-  - both on the same separately installed Tailscale/ZeroTier network.
-- Go 1.27+ only if you build from source.
-
-### 1. Start the host on PC B
-
-```powershell
-.\raphost.exe -password <pw>
+```mermaid
+flowchart LR
+  subgraph V[Viewing PC]
+    VA[rap.exe]
+  end
+  subgraph H[Shared PC]
+    HA[rap.exe]
+  end
+  VA -- "TCP 7733: password proof, offer, answer" --> HA
+  VA <-- "UDP: WebRTC video, input, clipboard" --> HA
 ```
 
-| Flag | Default | Meaning |
-|---|---|---|
-| `-password` | (required) | Shared password |
-| `-port` | `7700` | TCP port to listen on |
-| `-tsnet` | off | Join your tailnet with the built-in Tailscale and listen there instead of on the LAN |
-| `-relogin` | off | With `-tsnet`: forget the saved Tailscale login and sign in again, e.g. to switch account |
-| `-window` | `3` | Frame batches in flight before waiting for viewer acks (1 = stop-and-wait) |
-| `-codec` | `auto` | `auto` (H.264 via Windows Media Foundation when host and viewer support it, else JPEG) or `jpeg`. v2.0.0 viewers keep working with new hosts (they get JPEG) |
-| `-bitrate` | `4000` | H.264 bitrate in kbps |
+The details are in [docs/protocol-design.md](docs/protocol-design.md).
 
-Allow it when Windows Firewall prompts (not needed with `-tsnet`). The host logs `listening on ... (<width>x<height>)` and then one line per session start and end.
+## Building
 
-### 2. Connect the viewer from PC A
-
-```powershell
-.\rapview.exe -host <B ip> -password <pw>
-```
-
-| Flag | Default | Meaning |
-|---|---|---|
-| `-host` | (required) | Host address (IP or DNS name) |
-| `-password` | (required) | Shared password |
-| `-port` | `7700` | Host TCP port |
-| `-tsnet` | off | Connect through the built-in Tailscale; use with a host started with `-tsnet` |
-| `-relogin` | off | With `-tsnet`: forget the saved Tailscale login and sign in again, e.g. to switch account |
-
-A 1280x720 resizable window opens showing B's desktop, in CAPTURED mode.
-
-### Hotkey
-
-`Ctrl+Alt+Home` toggles capture mode (shown in the window title). The chord itself is never sent to B.
-
-- **CAPTURED**: keyboard and mouse on A go to B.
-- **RELEASED**: input stays on A; B is view-only.
-
-### Exit codes
-
-| Program | `0` | `1` | `2` |
-|---|---|---|---|
-| `rapview` | Window closed normally | Session dropped (title shows "Disconnected", window closes after 2 s) | Bad flags, connection failed, wrong password or host busy |
-| `raphost` | (runs until stopped) | Could not read screen size, listen, or accept | Bad flags / missing `-password` |
-
-## Building from source
+You need Windows, the Go version named in [go.mod](go.mod) (1.27.3 or later), and, for the installer, [Inno Setup 6](https://jrsoftware.org/isinfo.php).
 
 ```powershell
 git clone https://github.com/Bidyut-Kr-Das/remote-access-protocol.git
 cd remote-access-protocol
-go test ./...
-go build -o raphost.exe ./cmd/raphost
-go build -o rapview.exe ./cmd/rapview
+powershell -ExecutionPolicy Bypass -File installer\build.ps1 -Version 3.0.0
 ```
 
-The Go module is `rap`. CI ([`.github/workflows/release.yml`](.github/workflows/release.yml)) runs the same test and build steps on `windows-latest` for every push and pull request to `main`.
+[installer/build.ps1](installer/build.ps1) writes `rap.exe`, the installer and `SHA256SUMS.txt` into `dist\`. Without Inno Setup it skips the installer; use `-Iscc <path to ISCC.exe>` if it is somewhere unusual. Add `-Test` to run `gofmt`, `go vet`, the tests and `govulncheck` first, as CI does. Outside CI it runs all tests, including the timing-sensitive ones.
 
-### Releasing
+For a quick build of just the app:
 
-Push a tag that starts with `v` (for example `git tag v1.0.0 && git push origin v1.0.0`). CI then:
-
-1. tests and builds both binaries,
-2. publishes a GitHub release named after the tag with `raphost.exe` and `rapview.exe` attached (the tagged commit's message becomes the release notes),
-3. rewrites the [Download](#download) block in this README on the default branch with the new tag, date, release-notes link and direct download links.
-
-## Internet use (built-in Tailscale)
-
-Both binaries embed Tailscale ([tsnet](https://pkg.go.dev/tailscale.com/tsnet)), so nothing else needs installing. You need a free Tailscale account.
-
-1. On B, run `raphost -password <pw> -tsnet`. The first run opens a Tailscale login page in your browser (the URL is also printed); sign in. B joins your tailnet as `rap-<computer name>` (printed on startup).
-2. On A, run `rapview -host rap-<B's computer name> -password <pw> -tsnet`. The first run opens the login page in your browser (the URL is also printed); sign in with the **same** Tailscale account. The viewer joins as `rapview-<computer name>` (visible in the admin panel).
-
-Login state is saved in a `tsnet-*` folder under `%AppData%`, so later runs connect directly. To sign in with a different Tailscale account, add `-relogin`: it logs out the saved session but keeps that folder's device identity, then opens a new login page in your browser, so the same account reuses the same device entry. No firewall rule is needed: the embedded node only makes outbound connections. Traffic is WireGuard-encrypted end to end; Tailscale's relays (DERP) carry it when a direct path cannot be punched.
-
-## Internet use (via a separate Tailscale or ZeroTier install)
-
-Without `-tsnet`, put both PCs on one overlay network and use the overlay IP:
-
-1. Install Tailscale (or ZeroTier) on A and B and sign both into the same network.
-2. On B, run `raphost` as above. When Windows Firewall prompts, allow it on **both Private and Public** networks: the overlay adapter is often classified as Public, and a Private-only rule silently drops the connection.
-3. On A, run `rapview -host <B's overlay IP or MagicDNS name> -password <pw>`. Tailscale IPs look like `100.x.y.z`; `tailscale ip -4` on B prints it.
-
-The overlay encrypts everything end to end (WireGuard), so the plaintext wire format is not exposed on the internet. Frame rate drops on a slow upload from B: capture skips ticks while the previous frame is still sending, so it gets choppy rather than lagging behind.
-
-## Protocol overview
-
-Every message is framed as:
-
-```
-[u32 big-endian length][u8 type][payload]      length = 1 + len(payload), max 16 MiB
+```powershell
+go build -ldflags "-H windowsgui" -o rap.exe ./cmd/rap
 ```
 
-Before authentication, reads are capped at 64 bytes. All integers are big-endian.
+### Tests
 
-| Type | Name | Direction | Payload |
-|---|---|---|---|
-| `0x01` | `CHALLENGE` | host → viewer | `nonce [32]byte` |
-| `0x02` | `HELLO` | viewer → host | `version u8` (= 1), `hash [32]byte` = `sha256(password \|\| nonce)` |
-| `0x03` | `OK` | host → viewer | `width u16`, `height u16` |
-| `0x04` | `DENY` | host → viewer | (empty) |
-| `0x10` | `FRAME` | host → viewer | `x, y, w, h u16`, `codec u8` (1 = JPEG), image data |
-| `0x20` | `MOUSE_MOVE` | viewer → host | `x, y u16` in host screen pixels |
-| `0x21` | `MOUSE_BUTTON` | viewer → host | `button u8` (1 left, 2 right, 3 middle), `down u8` |
-| `0x22` | `MOUSE_WHEEL` | viewer → host | `delta i16` (120 per notch) |
-| `0x23` | `KEY` | viewer → host | `vk u16` (Windows virtual-key code), `down u8` |
-| `0x24` | `RELEASE` | viewer → host | (empty): host lifts every held key and button |
-| `0x30` | `PING` | viewer → host | (empty), every 2 s |
-| `0x31` | `PONG` | host → viewer | (empty) |
-| `0x40` | `CLIPBOARD` | both ways | UTF-8 text, max 256 KiB |
+```powershell
+go test ./...          # everything
+go test -short ./...   # what CI runs: skips the tests that need a real screen and encoder
+```
+
+Some tests check speed and delay, so they can fail on a busy PC. Run them on an idle one.
+
+Some tests run over a simulated bad link (delay, loss, low speed) from `internal/netsim`, so one PC is enough:
+
+```powershell
+go test -v -run TestStream ./internal/link
+go test -v -run TestOverBadLinks ./internal/host
+```
+
+The end-to-end test runs two copies of the app on one PC over a private Tailscale network made for the test. It opens windows and uses your real screen, so it runs only when you ask:
+
+```powershell
+$env:RAP_E2E='30s'; go test -run EndToEnd -v ./cmd/rap; Remove-Item Env:RAP_E2E
+```
+
+To save screenshots of every state of the window, with made-up data:
+
+```powershell
+mkdir shots; go run -tags uishot ./internal/ui/cmd/uishot -shots shots -scale 1.5
+```
 
 ## Project layout
 
-```
-cmd/
-  raphost/            host agent: listener, per-session capture / input / clipboard loops, DPI awareness
-  rapview/            viewer: connection, ebiten window, hotkey, input forwarding
-internal/
-  protocol/           message types, framing, handshake, per-IP failure limiter
-  host/               session manager: handshake, one active session at a time
-  capture/            primary-display screenshot -> JPEG FRAME
-  input/              SendInput injector that tracks and releases held keys/buttons
-  clipboard/          text clipboard polling and sync without echo
-  view/               viewer geometry (letterbox, cursor mapping) and key table
-docs/
-  diagrams/               diagram sources (.html) and exported .svg
-  protocol-design.md      design spec (wire protocol and transports)
-  implementation-plan.md  original v1 implementation plan
-.github/workflows/    CI build, release, README release block
-```
-
-## Troubleshooting
-
-| Symptom | Likely cause / fix |
+| Folder | What is in it |
 |---|---|
-| Viewer cannot connect at all | Windows Firewall on B. Allow `raphost` on the network type in use; over Tailscale/ZeroTier allow **Public** too. Check the port matches on both sides. |
-| `rapview: protocol: denied` | Wrong password, or another viewer is already connected. |
-| `rapview: EOF` right after connecting | This IP is locked out after 3 wrong passwords; wait 60 s. |
-| Window title says "Disconnected" | No data from the host for 6 s (network drop, host stopped, or B asleep). Restart `rapview`; there is no auto-reconnect. |
-| Screen stops updating at UAC prompts or the login screen | The secure desktop cannot be captured; frames resume when it closes. |
-| Clicks or keys do nothing in some windows | Windows blocks input into elevated (administrator) windows (UIPI) unless `raphost` itself runs elevated. |
-| Win key, Alt+Tab or Ctrl+Alt+Del act on A | The OS keeps these; they are not forwarded. |
-| Choppy picture over the internet | B's upload is the limit; frames are skipped rather than queued. |
-| Laggy or slow stream | Read the logs. With `-tsnet`, the viewer prints `path: direct ...` or `path: relay ...` at connect and again about 10 s later. `relay` (Tailscale DERP) adds a lot of latency: allow outbound UDP, avoid symmetric NAT/CGNAT where possible, and check with `tailscale netcheck` and `tailscale ping <peer>` (needs the Tailscale install; the built-in `-tsnet` has no CLI). While frames are being sent, the host prints a `stream:` line every 2 s with fps, rects/s, KB/s, per-frame averages `grab`/`scale`/`enc`/`write`/`wait`, `skipped` frames and `codec`. High `wait`: network round trip or bandwidth limit (frames waiting for the viewer's acks). High `grab`: slow capture, e.g. DXGI fell back to GDI at a UAC prompt or the lock screen. High `enc`: host CPU. KB/s: bandwidth used. `codec` is `h264` or `jpeg`. |
-| With `-tsnet`, the program keeps waiting on the Tailscale login page | That PC is not signed in to Tailscale yet. Finish signing in on the login page that opened in your browser (the URL is also printed once); the program continues on its own once sign-in finishes. |
-| With `-tsnet`, the viewer cannot reach the host | Make sure both PCs are signed into the **same** Tailscale account. If the `rap-<computer name>` name does not resolve, pass the `100.x.y.z` IP that `raphost` prints on startup to `-host` instead. |
+| `cmd/rap` | The app: startup, log, update check |
+| `internal/app` | Sessions, sharing, saved PCs, settings |
+| `internal/ui` | The main window |
+| `internal/viewer` | The window that shows the other PC (runs as a second process) |
+| `internal/host` | The shared side: sends the screen, applies input |
+| `internal/link` | Password proof and the WebRTC connection |
+| `internal/tailnet` | Built-in Tailscale |
+| `internal/protocol` | Message formats |
+| `internal/capture`, `internal/h264` | Screen capture and video encoding |
+| `internal/input`, `internal/clipboard`, `internal/view`, `internal/tray` | Input, clipboard, picture geometry, tray icon |
+| `internal/netsim` | Simulated bad link for tests |
+| `installer` | Build script and installer |
+| `docs` | Protocol design and images |
 
-## Known limits (v1 non-goals)
+## Releasing
 
-- Own NAT traversal / relay: internet use goes through Tailscale (`-tsnet`) or another overlay.
-- TLS. The password is challenge-hashed; frame data is plaintext on the wire (safe inside an overlay tunnel such as `-tsnet`, not on an open internet port).
-- Login screen, UAC prompts, session 0 capture.
-- Clipboard images/files, audio, file transfer, multi-monitor.
-- Auto-reconnect.
-- Forwarding Win key, Alt+Tab, Ctrl+Alt+Del from A.
-- Input into windows running as administrator is blocked by Windows (UIPI) unless `raphost` itself runs elevated.
+1. Merge the work into `main`.
+2. Tag it and push the tag, for example `v3.0.0`.
 
-## Acceptance checklist (two PCs, not yet run)
+The [build workflow](.github/workflows/release.yml) then checks, tests and builds, records build provenance, and publishes a GitHub release with the installer, `rap.exe`, `SHA256SUMS.txt` and generated notes. A tag with a `-` in it (like `v3.0.0-rc.1`) is published as a pre-release. For other tags, it also rewrites the download block near the top of this README on `main`.
 
-Start `.\raphost.exe -password test123` on B, `.\rapview.exe -host <B ip> -password test123` on A. Expect B's desktop, title CAPTURED. Record pass/fail:
+## Fonts
 
-- [ ] 1. Open Notepad on B via A's mouse; type `hello` → appears on B.
-- [ ] 2. Ctrl+Alt+Home; type → lands on A, not B; title RELEASED.
-- [ ] 3. Ctrl+Alt+Home again; type → lands on B.
-- [ ] 4. Hold `a` on A, kill rapview → B stops repeating `a` within 1 s.
-- [ ] 5. Wrong password ×3 → right password refused for 60 s, then works.
-- [ ] 6. Resize rapview window → aspect kept, clicks land where pointed.
-- [ ] 7. Copy text on A, paste on B; copy on B, paste on A → both arrive; no ping-pong re-copies.
-- [ ] 8. A and B on different networks, both on Tailscale; `-host <B tailscale ip>` → connects, items 1–7 pass.
-- [ ] 9. A and B on different networks with no Tailscale installed; run both with `-tsnet`, sign in with the same account; `-host rap-<B's computer name>` (or the 100.x IP raphost prints) → connects, items 1–7 pass.
+RAP includes IBM Plex Sans, © IBM Corp., under the SIL Open Font License 1.1. See [internal/ui/font/LICENSE.txt](internal/ui/font/LICENSE.txt).

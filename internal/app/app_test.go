@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -116,6 +117,7 @@ type rig struct {
 	keys         chan protocol.Msg
 	wins         chan *fakeWindow
 	shown        chan bool
+	notices      atomic.Int32
 }
 
 func newRig(t *testing.T) *rig {
@@ -137,7 +139,8 @@ func newRig(t *testing.T) *rig {
 				r.wins <- w
 				return w, nil
 			},
-			Show: func() { r.shown <- true }, Hide: func() { r.shown <- false }, Logf: t.Logf}), n
+			Show: func() { r.shown <- true }, Hide: func() { r.shown <- false }, Logf: t.Logf,
+			Notify: func(string) { r.notices.Add(1) }}), n
 	}
 	r.host, r.hostNet = mk(r.l.A, r.l.B)
 	r.viewer, _ = mk(r.l.B, r.l.A)
@@ -203,6 +206,17 @@ func TestViewAndClose(t *testing.T) {
 	r.connect().Close()
 }
 
+func TestTidy(t *testing.T) {
+	for _, in := range []string{"abcd-2345", "abcd2345", " ABCD 2345 ", "abcd-2345\r\n"} {
+		if got := tidy(in); got != "abcd-2345" {
+			t.Errorf("%q became %q", in, got)
+		}
+	}
+	if tidy(" - ") != "" {
+		t.Error("nothing typed must stay nothing")
+	}
+}
+
 func TestTenSecondCut(t *testing.T) {
 	r := newRig(t)
 	w := r.connect()
@@ -223,6 +237,9 @@ func TestTenSecondCut(t *testing.T) {
 	}
 	<-w.frames
 	r.typed(w, 66)
+	if n := r.notices.Load(); n != 1 {
+		t.Errorf("%d notices, want one for the whole session", n)
+	}
 }
 
 // A short cut on one side leaves the host with the old session; the same PC takes it over.

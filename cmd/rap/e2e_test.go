@@ -87,7 +87,7 @@ func TestEndToEnd(t *testing.T) {
 				}
 				return w, nil
 			},
-			Show: func() {}, Hide: func() {}, Logf: logf}), n
+			Show: func() {}, Hide: func() {}, Notify: func(string) {}, Logf: logf}), n
 	}
 	a, an := copyOf()
 	defer an.Close()

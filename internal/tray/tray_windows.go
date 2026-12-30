@@ -4,6 +4,7 @@ package tray
 
 import (
 	"runtime"
+	"strings"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -44,10 +45,12 @@ const (
 	wmTray          = 0x8001
 	wmShow          = 0x8002
 	nimAdd          = 0
+	nimModify       = 1
 	nimDelete       = 2
 	nifMessage      = 1
 	nifIcon         = 2
 	nifTip          = 4
+	nifInfo         = 16
 	mfString        = 0
 	mfChecked       = 8
 	mfSeparator     = 0x800
@@ -204,6 +207,15 @@ func running() uintptr {
 func ShowRunning() {
 	allowForeground.Call(asfwAny)
 	postMessage.Call(running(), wmShow, 0, 0)
+}
+
+// Notify shows a Windows notification.
+func Notify(text string) {
+	n := iconData{wnd: running(), id: 1, flags: nifInfo, infoFlags: 1} // 1 = NIIF_INFO
+	n.size = uint32(unsafe.Sizeof(n))
+	copy(n.infoTitle[:], windows.StringToUTF16("RAP"))
+	copy(n.info[:len(n.info)-1], windows.StringToUTF16(strings.ReplaceAll(text, "\x00", "")))
+	notifyIcon.Call(nimModify, uintptr(unsafe.Pointer(&n)))
 }
 
 // Quit asks the running RAP to exit.

@@ -6,8 +6,10 @@ import (
 	"errors"
 	"net"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"rap/internal/link"
 	"rap/internal/protocol"
@@ -52,6 +54,7 @@ type Parts struct {
 	Open      func(id string) (Window, error)
 	Show      func() // the control panel
 	Hide      func()
+	Notify    func(text string) // tells whoever sits at this PC
 	Logf      func(string, ...any)
 }
 
@@ -65,6 +68,7 @@ type App struct {
 	mu      sync.Mutex
 	set     *settings
 	guest   *guest
+	left    guest // the last one to leave, since then
 	phase   ui.Phase
 	fault   ui.Fault
 	target  string
@@ -259,6 +263,9 @@ func (a *App) serve(sig net.Conn, ready func()) {
 			if a.guest == g {
 				a.guest = nil
 			}
+			if g.conn != nil {
+				a.left = guest{addr: addr, since: time.Now()}
+			}
 			a.mu.Unlock()
 			close(g.gone)
 		}
@@ -281,7 +288,11 @@ func (a *App) serve(sig net.Conn, ready func()) {
 		return
 	}
 	g.conn, g.since = c, time.Now()
+	back := a.left.addr == addr && time.Since(a.left.since) < time.Minute // a dropped connection
 	a.mu.Unlock()
+	if !back {
+		a.p.Notify(name + " can now see and control this PC.")
+	}
 	a.p.Logf("%s (%s) is viewing this PC, %s", name, id, a.p.Net.Path(a.ctx, sig.RemoteAddr()))
 	err = sharer.Run(c)
 	c.Close()
@@ -326,8 +337,23 @@ func (a *App) step(p ui.Phase, f ui.Fault, target string) {
 	a.mu.Unlock()
 }
 
+// tidy forgives a password typed in capitals, with spaces or without its dash.
+func tidy(password string) string {
+	p := strings.Map(func(r rune) rune {
+		if r == '-' || unicode.IsSpace(r) {
+			return -1
+		}
+		return unicode.ToLower(r)
+	}, password)
+	if len(p) == 8 {
+		p = p[:4] + "-" + p[4:]
+	}
+	return p
+}
+
 // Connect views the PC with this ID until its window is closed.
 func (a *App) Connect(id, password string) {
+	password = tidy(password)
 	if !tailnet.ValidID(id) || password == "" {
 		return
 	}

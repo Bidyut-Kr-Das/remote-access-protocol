@@ -91,7 +91,7 @@ func run(hidden bool) error {
 			}
 			return w, nil
 		},
-		Show: ui.Show, Hide: ui.Hide, Logf: log.Printf,
+		Show: ui.Show, Hide: ui.Hide, Notify: tray.Notify, Logf: log.Printf,
 	})
 	defer a.Close()
 
