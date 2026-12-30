@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RAP v3 design</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+*{box-sizing:border-box;margin:0}[hidden]{display:none!important}
+:root{--e:cubic-bezier(.22,.8,.24,1)}
+body{font:15px/1.5 "IBM Plex Sans","Segoe UI",sans-serif;background:#0c0d10;color:#eceef2;min-height:100vh}
+button,input{font:inherit;color:inherit;border:0;background:none}button{cursor:pointer}
+:focus-visible{outline:2px solid var(--a,#8bafff);outline-offset:2px}
+.review{background:#23262d;color:#eceef2;padding:12px 24px}.review div{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:3px 0}.review span{width:58px;color:#aab0bc}
+.review button{padding:5px 11px;border-radius:6px}.review button:hover{background:#353943}.review button[aria-pressed=true]{background:#eceef2;color:#1b1d21}
+.stage{display:flex;justify-content:center;padding:34px 20px 60px;overflow:auto}
+.win{color:var(--t);color-scheme:dark;position:relative;flex:none;width:880px;height:540px;overflow:hidden;border-radius:9px;background:var(--bg);box-shadow:0 30px 70px -20px #000,0 0 0 1px #ffffff1f;transition:width .5s var(--e),height .5s var(--e)}
+.win[data-c=graphite]{--bg:#1b1d21;--p:#25282e;--c:#31353d;--ln:#484d58;--t:#f1f2f4;--m:#b0b5bf;--a:#5cc8e0;--a2:#7fd6ea;--at:#06232b;--hi:#17606f}
+.title{height:34px;display:flex;align-items:center;padding-left:13px;font:13px "Segoe UI",sans-serif;background:var(--bg);position:relative;z-index:4}.title b{font-weight:400;flex:1}.title i,.title button{width:46px;line-height:34px;text-align:center;font-style:normal}.title button:hover{background:#c42b1c;color:#fff}
+.body{display:grid;grid-template-columns:370px 1fr;height:calc(100% - 34px)}
+svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
+h2{font-size:20px;font-weight:600;line-height:1.3}
+/* swapping panes */
+.panes{display:grid;flex:1;min-height:0}.pane{grid-area:1/1;display:flex;flex-direction:column;min-width:0;opacity:0;transform:translateY(14px);visibility:hidden;transition:opacity .22s,transform .38s var(--e),visibility 0s .38s}
+.pane.on{opacity:1;transform:none;visibility:visible;transition:opacity .32s .1s,transform .45s .06s var(--e),visibility 0s}
+/* this PC */
+.mine{background:var(--p);padding:28px 28px 26px;display:flex;flex-direction:column;transition:background .45s}
+[data-state=shared] .mine{background:var(--hi)}
+.head{display:flex;justify-content:space-between;align-items:center;margin-bottom:24px;min-height:28px}
+.sw{display:flex;align-items:center;gap:10px;font-size:14px;outline-color:var(--t)!important}.sw i{width:42px;height:24px;border-radius:12px;background:var(--ln);padding:3px;transition:background .3s}.sw i::before{content:"";display:block;width:18px;height:18px;border-radius:50%;background:#fff;transition:transform .3s var(--e)}.sw[aria-checked=true] i{background:#23b57f}.sw[aria-checked=true] i::before{transform:translateX(18px)}
+.cred{background:var(--c);border-radius:12px;transition:background .45s}.cred>div{padding:16px 16px 16px 20px;display:flex;align-items:center;gap:4px}.cred>div+div{border-top:1px solid var(--ln)}
+.cred p{flex:1;min-width:0}.cred small{display:block;font-size:13px;color:var(--m)}.cred strong{display:block;font-weight:600;font-size:31px;line-height:1.25;font-variant-numeric:tabular-nums;white-space:nowrap}.cred .pass{font-size:22px;font-weight:500}
+.ib{width:38px;height:38px;border-radius:9px;display:grid;place-items:center;transition:background .15s;outline-color:var(--t)!important}.ib:hover{background:#ffffff26}.ib:active svg{transform:scale(.88)}.ib svg{transition:transform .5s var(--e)}
+.btn{height:48px;border-radius:10px;display:flex;align-items:center;justify-content:center;gap:10px;font-weight:600;width:100%;flex:none;transition:background .2s,transform .12s}.btn:active{transform:scale(.985)}
+.mine .btn{background:var(--t);color:var(--bg);margin-top:16px;outline-color:var(--t)!important}.mine .btn:hover{filter:brightness(.9)}
+.ts{margin:16px -28px -26px;padding:14px 18px 14px 28px;border-top:1px solid var(--ln);background:#00000026;display:flex;align-items:center;gap:14px;min-height:72px}.ts p{flex:1;min-width:0;font-weight:500;line-height:1.4}.ts p span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ts small{display:block;font-size:13px;font-weight:400;color:#6fdcaa;transition:color .3s}[data-ts=wait] .ts small{color:#ffcb66}[data-ts=out] .ts small{color:#ffa3a3}[data-state=shared] .ts{border-color:#ffffff33}[data-state=shared] .ts small{color:#c9f7e1}[data-state=shared] .meter div{background:#0000003d;color:#ffffffd9}
+.logo{width:34px;height:34px;fill:var(--t);stroke:none}.logo circle{opacity:.28;transition:opacity .4s}.logo .l{opacity:1}[data-ts=out] .logo .l{opacity:.28}[data-ts=wait] .logo circle{animation:pu .6s infinite alternate}@keyframes pu{from{opacity:.2}to{opacity:1}}
+.ib .ok{display:none;color:#5fe3a8}.ib.done .ok{display:block}.ib.done svg:not(.ok){display:none}
+.off p{font-size:17px;line-height:1.5}
+.who{font-size:31px;font-weight:600;line-height:1.3;font-variant-numeric:tabular-nums}
+.meter{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:20px}.meter div{border-radius:10px;padding:11px 14px;font-size:13px}.meter b{display:block;color:#fff;font-size:19px;font-weight:600;font-variant-numeric:tabular-nums}
+.bars{display:flex;align-items:flex-end;gap:4px;height:58px;margin-top:18px}.bars i{flex:1;background:#ffffffc9;border-radius:2px;transition:height .4s var(--e)}
+/* connect */
+.conn{padding:28px 44px 26px;display:flex;flex-direction:column}
+label{display:block;font-weight:500;font-size:14px;margin:20px 0 7px}
+.seg{position:relative;display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.seg b{height:62px;border-radius:10px;border:1.5px solid var(--ln);display:grid;place-items:center;font-size:27px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:.04em;transition:border-color .2s,background .2s,box-shadow .2s}.seg b.full{background:var(--c);border-color:var(--c);color:var(--a)}
+.seg input{position:absolute;inset:0;width:100%;opacity:0;cursor:text;z-index:1}.seg:focus-within .cur{border-color:var(--a);box-shadow:0 0 0 3px color-mix(in srgb,var(--a) 28%,transparent)}
+.pf{position:relative}.pf input{width:100%;height:52px;border-radius:10px;border:1.5px solid var(--ln);padding:0 50px 0 16px;font-size:18px;font-weight:500;transition:border-color .2s,box-shadow .2s}.pf input:focus{outline:0;border-color:var(--a);box-shadow:0 0 0 3px color-mix(in srgb,var(--a) 28%,transparent)}.pf .ib{position:absolute;right:7px;top:7px;color:var(--m);outline-color:var(--a)!important}
+.conn .btn{background:var(--a);color:var(--at);margin-top:22px}.conn .btn:hover{background:var(--a2)}.conn .btn.alt{background:var(--c);color:var(--t);margin-top:auto}.conn .btn.alt:hover{background:var(--ln)}.conn .btn:disabled{background:var(--c);color:var(--m);cursor:default;transform:none}
+.err b,.err input{border-color:#ff7d7d!important}.err b.full{color:#ffb3b3}
+.msg{display:flex;gap:10px;align-items:flex-start;background:#5b2230;color:#ffdde0;border-radius:10px;font-size:14px;padding:0 14px;margin-top:0;max-height:0;opacity:0;overflow:hidden;transition:max-height .35s var(--e),opacity .25s,margin .35s var(--e),padding .35s var(--e)}.msg.show{max-height:80px;opacity:1;padding:11px 14px;margin-top:16px}
+.steps{list-style:none;padding:0;margin-top:32px}.steps li{display:flex;gap:16px;align-items:center;height:64px;position:relative;color:var(--m);transition:color .3s;font-size:16px}.steps li+li::before{content:"";position:absolute;left:14px;top:-17px;height:34px;width:2px;background:var(--ln)}.steps li.done+li::before{background:#2fae7c}
+.steps i{width:30px;height:30px;border-radius:50%;border:2px solid var(--ln);display:grid;place-items:center;background:var(--bg);transition:.3s}.steps svg{width:16px;height:16px;stroke-width:2.6;opacity:0;transform:scale(.4);transition:.3s var(--e)}
+.steps .now{color:var(--t);font-weight:600}.steps .now i{border-color:var(--ln);border-top-color:var(--a);border-right-color:var(--a);animation:spin .8s linear infinite}.steps .done{color:var(--t)}.steps .done i{background:#2fae7c;border-color:#2fae7c;color:#fff}.steps .done svg{opacity:1;transform:none}@keyframes spin{to{transform:rotate(1turn)}}
+.tabs{display:flex;gap:26px;border-bottom:1px solid var(--ln);margin-bottom:4px;transition:opacity .25s}.tabs button{padding:2px 0 11px;font-size:17px;font-weight:600;color:var(--m);position:relative;transition:color .2s}.tabs button:hover{color:var(--t)}.tabs button::after{content:"";position:absolute;inset:auto 0 -1px;height:2px;background:var(--a);transform:scaleX(0);transition:transform .32s var(--e)}.tabs [aria-selected=true]{color:var(--t)}.tabs [aria-selected=true]::after{transform:none}
+[data-state=connecting] .tabs{opacity:0;visibility:hidden}[data-state=connecting] [data-q=steps]{margin-top:-46px}
+.list{list-style:none;padding:0;margin-top:18px;display:grid;gap:10px}.list li{background:var(--p);border-radius:12px;min-height:76px;padding:10px 12px 10px 18px;display:flex;align-items:center;gap:4px;animation:in .35s var(--e)}@keyframes in{from{opacity:0;transform:translateY(8px)}}
+.list p{flex:1;min-width:0;margin-right:8px}.list strong{display:block;font-weight:600;font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.list small{font-size:14px;color:var(--m);font-variant-numeric:tabular-nums}.list input{width:100%;height:36px;border-radius:8px;border:1.5px solid var(--a);padding:0 10px;font-weight:500;outline:0}
+.list .ib{color:var(--m)}.list .ib:hover{color:var(--t)}.conn .list .btn{width:auto;height:38px;padding:0 16px;margin:0 0 0 6px}.note{color:var(--m);font-size:14px;margin-top:16px}
+.ask{position:absolute;inset:34px 0 0;z-index:5;background:#000000a6;display:grid;place-items:center;opacity:0;visibility:hidden;transition:opacity .2s,visibility 0s .2s}.ask.on{opacity:1;visibility:visible;transition-delay:0s}.ask>div{width:400px;background:var(--p);border:1px solid var(--ln);border-radius:14px;padding:24px;transform:translateY(12px) scale(.97);transition:transform .35s var(--e)}.ask.on>div{transform:none}.ask p{color:var(--m);margin:8px 0 22px}.ask .row{display:flex;gap:10px}.ask .btn{background:var(--c);flex:1}.ask .btn:hover{background:var(--ln)}.ask .btn.bad{background:#c23b4a;color:#fff}.ask .btn.bad:hover{background:#a92f3d}
+/* session */
+.view{position:absolute;inset:34px 0 0;z-index:3;background:var(--c);color:#fff;display:grid;place-content:center;text-align:center;opacity:0;visibility:hidden;transform:scale(.96);transition:opacity .25s,transform .5s var(--e),visibility 0s .5s,background .4s}
+[data-state=viewing] .view,[data-state=drop] .view{opacity:1;visibility:visible;transform:none;transition-delay:0s}[data-state=drop] .view{background:var(--bg)}
+.win[data-state=viewing],.win[data-state=drop]{width:960px;height:600px}
+.load{height:4px;width:220px;margin:18px auto 0;border-radius:2px;background:#ffffff30;overflow:hidden;visibility:hidden}.load::after{content:"";display:block;height:100%;width:40%;background:#fff;border-radius:2px;animation:sl 1.1s infinite alternate ease-in-out}[data-state=drop] .load{visibility:visible}@keyframes sl{to{transform:translateX(150%)}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:.01s!important;transition-delay:0s!important;animation:none!important}}
+</style></head><body>
+<div class="review"><div id="states"><span>Screen</span></div></div>
+<div class="stage"><div class="win" data-c="graphite">
+<div class="title"><b class="cap">RAP</b><i>–</i><i>□</i><button data-act="close" aria-label="Close">×</button></div>
+<div class="body"><section class="mine"><div class="head"><h2>This PC</h2><button class="sw" role="switch" data-act="share"><span>Sharing</span><i></i></button></div>
+<div class="panes"><div class="pane" data-p="ready"><div class="cred"><div><p><small>ID</small><strong class="myid">482 915 307</strong></p><button class="ib" data-copy=".myid" title="Copy ID" aria-label="Copy ID"><svg viewBox="0 0 24 24"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></svg><svg class="ok" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></button></div><div><p><small>Password</small><strong class="pass">m7kq-2xvd</strong></p><button class="ib" data-act="new" title="New password" aria-label="New password"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/></svg></button><button class="ib" data-copy=".pass" title="Copy password" aria-label="Copy password"><svg viewBox="0 0 24 24"><path d="M9 9h11v11H9zM5 15H4V4h11v1"/></svg><svg class="ok" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></button></div></div></div>
+<div class="pane off" data-p="out"><p>Sign in to Tailscale to get this PC's ID and connect to others.</p><button class="btn" data-act="signin">Sign in to Tailscale</button></div>
+<div class="pane off" data-p="off"><p>Sharing is off. Nobody can connect to this PC until you turn it on.</p></div>
+<div class="pane" data-p="shared"><p class="who">614 220 958</p><p>can see and control this PC</p><div class="meter"><div><b class="clock">00:00</b>Connected</div><div><b><span class="ms">24</span> ms</b>Delay</div></div><div class="bars" aria-hidden="true"></div><button class="btn" data-s="ready" style="margin-top:auto">Disconnect them</button></div></div>
+<div class="ts" role="status"><svg class="logo" viewBox="0 0 34 34" role="img" aria-label="Tailscale"><circle cx="5" cy="5" r="4.4" style="animation-delay:0.00s"/><circle cx="17" cy="5" r="4.4" style="animation-delay:0.12s"/><circle cx="29" cy="5" r="4.4" style="animation-delay:0.24s"/><circle cx="5" cy="17" r="4.4" class="l" style="animation-delay:0.12s"/><circle cx="17" cy="17" r="4.4" class="l" style="animation-delay:0.24s"/><circle cx="29" cy="17" r="4.4" class="l" style="animation-delay:0.36s"/><circle cx="5" cy="29" r="4.4" style="animation-delay:0.24s"/><circle cx="17" cy="29" r="4.4" class="l" style="animation-delay:0.36s"/><circle cx="29" cy="29" r="4.4" style="animation-delay:0.48s"/></svg><p><span class="tn"></span><small class="td"></small></p><button class="ib" data-act="ask" title="Switch Tailscale account" aria-label="Switch Tailscale account"><svg viewBox="0 0 24 24"><path d="M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4"/></svg></button></div></section>
+<section class="conn"><div class="tabs" role="tablist"><button role="tab" data-tab="form">Connect</button><button role="tab" data-tab="list">Saved PCs</button></div><div class="panes"><form class="pane" data-q="form"><label for="to">Their ID</label><div class="seg"><input id="to" inputmode="numeric" autocomplete="off"><b></b><b></b><b></b></div>
+<label for="tp">Their password</label><div class="pf"><input id="tp" type="password" autocomplete="off"><button type="button" class="ib" data-act="eye" aria-label="Show password" title="Show password"><svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6"/></svg></button></div>
+<div class="msg" role="status"></div><button class="btn go">Connect</button></form>
+<div class="pane" data-q="list"><ul class="list"></ul><p class="note"></p></div>
+<div class="pane" data-q="steps"><h2>Connecting to <span class="tgt"></span></h2><ol class="steps"><li>Find the PC</li><li>Check the password</li><li>Start the screen</li></ol><button class="btn alt" data-s="ready">Cancel</button></div></div></section></div>
+<div class="ask" role="alertdialog" aria-modal="true" aria-labelledby="aq" aria-describedby="ad" inert><div><h2 id="aq">Sign out of Tailscale?</h2><p id="ad"></p><div class="row"><button class="btn" data-act="keep">Stay signed in</button><button class="btn bad" data-act="signout">Sign out</button></div></div></div>
+<div class="view"><h2 class="vt"></h2><p class="vs"></p><div class="load"></div></div></div></div>
+<script>
+const S={ready:'Ready',connecting:'Connecting',wrong:'Wrong password',offline:'PC offline',busy:'PC busy',viewing:'Viewing',drop:'Connection dropped',shared:'Being viewed',off:'Sharing off',signedout:'Tailscale signed out',tsdown:'Tailscale offline'};
+const M={wrong:'Wrong password. Check it with the other person and try again.',offline:'That PC is offline. Open RAP on it, then try again.',busy:'Someone else is connected to that PC. Try again when they disconnect.'};
+const $=q=>document.querySelector(q),$$=q=>[...document.querySelectorAll(q)],win=$('.win'),to=$('#to'),tp=$('#tp');let s,T=[],clock,sec;
+$$('.steps li').forEach(l=>l.insertAdjacentHTML('afterbegin','<i><svg viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg></i>'));
+const bars=()=>$('.bars').innerHTML='<i></i>'.repeat(24);bars();let H=Array.from({length:24},(_,i)=>24+Math.round(5*Math.sin(i*1.7)));
+const graph=()=>$$('.bars i').forEach((b,i)=>b.style.height=H[i]*1.5+'px');graph();
+function ts(k){win.dataset.ts=k;const down=s=='tsdown';$('.tn').textContent=k=='out'?'Tailscale':k=='wait'&&!down?'Tailscale':'you@example.com';$('.td').textContent=k=='ok'?'Tailscale connected':k=='out'?'Signed out':down?'Tailscale offline, trying again':'Finish signing in with your browser';$('.ts .ib').hidden=k!='ok';$('.go').disabled=k!='ok'}
+let tab='form',saved=[{id:'305771846',name:'Office PC'},{id:'739204118',name:''}];
+const IC={edit:'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',del:'M6 6l12 12M18 6L6 18'};
+// keeps 3: named PCs stay, the oldest unnamed one makes room
+function remember(id){const i=saved.findIndex(p=>p.id==id),e=i<0?{id,name:''}:saved.splice(i,1)[0];if(saved.length==3){let k=saved.length-1;while(k>=0&&saved[k].name)k--;if(k<0)return;saved.splice(k,1)}saved.unshift(e);list()}
+function list(edit){const u=$('.list');u.replaceChildren(...saved.map(p=>{const li=document.createElement('li'),b=(a,l)=>`<button class="ib" data-${a}="${p.id}" title="${l}" aria-label="${l}"><svg viewBox="0 0 24 24"><path d="${IC[a]}"/></svg></button>`;
+ if(edit==p.id){li.innerHTML='<input maxlength="30" aria-label="Name for this PC" placeholder="Name this PC">';const f=li.firstChild;let end;const done=k=>{if(end)return;end=1;if(k)p.name=f.value.trim();list()};f.value=p.name;f.onkeydown=e=>{if(e.key=='Enter')done(1);if(e.key=='Escape')done(0)};f.onblur=()=>done(1);return li}
+ li.innerHTML='<p><strong></strong><small></small></p>'+b('edit',p.name?'Rename':'Add a name')+b('del','Remove')+`<button class="btn" data-use="${p.id}">Connect</button>`;li.querySelector('strong').textContent=p.name||nice(p.id);li.querySelector('small').textContent=p.name?nice(p.id):'No name';return li}));
+ $('.note').textContent=saved.length?'Keeps up to 3 PCs. Passwords are not saved.':'PCs you connect to appear here.';if(edit)u.querySelector('input').focus()}
+function setTab(t){tab=t;$$('.tabs button').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab==t));if(!['connecting','viewing','drop'].includes(s))panes('q',t)}
+function ask(on){$('.ask').classList.toggle('on',on);$('.ask').inert=!on;$('.body').inert=on;$('#ad').textContent=(s=='shared'?'The person viewing this PC will be disconnected. ':'')+"Nobody can reach this PC, and you can't connect to others, until you sign in again.";if(on)$('[data-act=keep]').focus()}
+const digits=()=>to.value.replace(/\D/g,'').slice(0,9),nice=v=>v.replace(/(\d{3})(?=\d)/g,'$1 ');
+function fill(){const v=digits();$$('.seg b').forEach((b,i)=>{const g=v.slice(i*3,i*3+3);b.textContent=g;b.className=(g.length==3?'full ':'')+(i==Math.min(2,v.length/3|0)?'cur':'')});return v}
+function msg(t){const m=$('.msg');if(t)m.textContent=t;m.classList.toggle('show',!!t)}
+const step=n=>$$('.steps li').forEach((l,i)=>l.className=i<n?'done':i==n?'now':'');
+const panes=(a,v)=>$$('[data-'+a+']').forEach(p=>{const on=p.dataset[a]==v;p.classList.toggle('on',on);p.inert=!on});
+function show(n){T.forEach(clearTimeout);T=[];clearInterval(clock);s=n;ask(false);if(n in M)setTab('form');if(n=='viewing')remember(digits()||'305771846');win.dataset.state=n;const bad=n in M;
+ if(!['ready','off','shared','signedout','tsdown'].includes(n)){if(digits().length<9)to.value='305771846';if(!tp.value)tp.value='p4wn-8tzc'}const id=nice(fill());
+ panes('p',n=='signedout'?'out':n=='off'||n=='shared'?n:'ready');ts(n=='signedout'?'out':n=='tsdown'?'wait':'ok');panes('q',['connecting','viewing','drop'].includes(n)?'steps':tab);
+ msg(M[n]);$('.seg').classList.toggle('err',n=='offline');$('.pf').classList.toggle('err',n=='wrong');$('.go').textContent=bad?'Try again':'Connect';$('.tgt').textContent=id;step(n=='connecting'?1:3);
+ $('.sw').setAttribute('aria-checked',n!='off');$('.sw').style.visibility=n=='shared'||n=='signedout'?'hidden':'';
+ $('.cap').textContent=['viewing','drop'].includes(n)?id:'RAP';
+ $('.vt').textContent=n=='drop'?'Reconnecting':'Their screen fills this window';$('.vs').textContent=n=='drop'?'The last picture stays visible behind this message.':'Closing it brings the control panel back.';
+ if(n=='shared'){sec=0;const tick=()=>{$('.clock').textContent=String(sec/60|0).padStart(2,'0')+':'+String(sec%60).padStart(2,'0');sec++;H=[...H.slice(1),19+Math.random()*13|0];$('.ms').textContent=H[23];graph()};tick();clock=setInterval(tick,1000)}
+ $$('#states button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.s==n));save()}
+const save=()=>history.replaceState(0,'','#'+'graphite'+'-'+s);
+to.oninput=()=>{to.value=digits();msg();$('.seg').classList.remove('err');if(fill().length==9)tp.focus()};tp.oninput=()=>{msg();$('.pf').classList.remove('err')};
+$('form').onsubmit=e=>{e.preventDefault();const v=fill();if(v.length<9||!tp.value){(v.length<9?to:tp).focus();return msg(v.length<9?'Enter the 9-digit ID shown on the other PC.':'Enter the password shown on the other PC.')}
+ show('connecting');step(0);[()=>step(1),()=>step(2),()=>step(3),()=>show('viewing')].forEach((f,i)=>T.push(setTimeout(f,[800,1500,2300,2700][i])))};
+for(const k in S)$('#states').insertAdjacentHTML('beforeend',`<button data-s="${k}">${S[k]}</button>`);
+let turn=0;document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const D=b.dataset,a=D.act;if(D.s)show(D.s);
+ if(a=='share')show(s=='off'?'ready':'off');if(a=='close'&&['viewing','drop'].includes(s))show('ready');
+ if(a=='eye'){const h=tp.type=='password';tp.type=h?'text':'password';b.title=h?'Hide password':'Show password';b.setAttribute('aria-label',b.title)}
+ if(a=='new'){const c='abcdefghjkmnpqrstuvwxyz23456789',r=()=>Array.from({length:4},()=>c[Math.random()*c.length|0]).join('');$('.pass').textContent=r()+'-'+r();$('svg',b);b.firstElementChild.style.transform=`rotate(${turn+=360}deg)`}
+ if(D.tab)setTab(D.tab);if(D.edit)list(D.edit);if(D.del){saved=saved.filter(p=>p.id!=D.del);list()}if(D.use){to.value=D.use;tp.value='';fill();msg();setTab('form');tp.focus()}
+ if(a=='ask')ask(true);if(a=='keep'){ask(false);$('.ts .ib').focus()}if(a=='signout')show('signedout');
+ if(a=='signin'){ts('wait');T.push(setTimeout(()=>show('ready'),1600))}
+ if(D.copy)navigator.clipboard?.writeText($(D.copy).textContent).then(()=>{b.classList.add('done');b.title='Copied';setTimeout(()=>{b.classList.remove('done');b.title=b.getAttribute('aria-label')},1300)},()=>b.title='Copy failed')});
+document.addEventListener('keydown',e=>{if(e.key=='Escape'&&$('.ask').classList.contains('on')){ask(false);$('.ts .ib').focus()}});
+const h=location.hash.slice(1).split('-');s=S[h[1]]?h[1]:'ready';list();setTab(h[2]=='saved'?'list':'form');show(s);if(h[2]=='ask')ask(true);
+</script></body></html>
