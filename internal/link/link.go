@@ -131,7 +131,8 @@ func newConn(sock net.PacketConn, peer net.IP, host bool, h Handlers) (*Conn, er
 	se.SetICETimeouts(2*time.Second, handshakeTime, 500*time.Millisecond) // watch gives up sooner
 	// A resent packet arrives a round trip late; the default window of 64 would reject it as a replay.
 	se.SetSRTPReplayProtectionWindow(8192)
-	se.SetSCTPRTOMin(150 * time.Millisecond) // the usual whole second is a long wait for a lost key
+	se.SetDTLSRetransmissionInterval(300 * time.Millisecond) // also a second by default, at every step of the setup
+	se.SetSCTPRTOMin(150 * time.Millisecond)                 // the usual whole second is a long wait for a lost key
 	se.SetSCTPRTOMax(time.Second)
 	se.SetSCTPMaxMessageSize(protocol.MaxMessage)
 	pc, err := webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithInterceptorRegistry(r), webrtc.WithSettingEngine(se)).

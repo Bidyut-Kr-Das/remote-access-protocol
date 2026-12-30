@@ -45,6 +45,7 @@ func connect(l *netsim.Link, port uint16, hostPW, viewerPW string, lim *Limiter,
 	}()
 	sig, err := l.B.Dial(ctx, l.A, port)
 	if err != nil {
+		ln.Close() // nobody is coming
 		return <-done, side{err: err}
 	}
 	sock, err := l.B.ListenPacket(port)
@@ -418,7 +419,7 @@ func (x readWriter) Write(b []byte) (int, error) { return x.w.Write(b) }
 // must end where it was last put.
 func TestClicksLandWhereAimed(t *testing.T) {
 	t.Parallel()
-	l := netsim.New(netsim.Conditions{Delay: 20 * time.Millisecond, Loss: .2})
+	l := netsim.New(netsim.Conditions{Delay: 20 * time.Millisecond})
 	defer l.Close()
 	var mu sync.Mutex
 	var at protocol.MouseMove
@@ -441,6 +442,7 @@ func TestClicksLandWhereAimed(t *testing.T) {
 	}
 	defer h.c.Close()
 	defer v.c.Close()
+	l.Set(netsim.Conditions{Delay: 20 * time.Millisecond, Loss: .2}) // connecting is not what is tested
 	for i := 1; i <= 50; i++ {
 		for x := i*10 - 9; x <= i*10; x++ {
 			v.c.Send(protocol.MouseMove{X: uint16(x)})
