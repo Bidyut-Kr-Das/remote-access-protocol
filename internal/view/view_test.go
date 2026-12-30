@@ -1,53 +1,38 @@
 package view
 
 import (
+	"image"
 	"testing"
-
-	"github.com/hajimehoshi/ebiten/v2"
 )
 
-func TestVKKnown(t *testing.T) {
-	cases := map[ebiten.Key]uint16{
-		ebiten.KeyA: 0x41, ebiten.KeyZ: 0x5A, ebiten.KeyDigit0: 0x30, ebiten.KeyDigit9: 0x39,
-		ebiten.KeyF1: 0x70, ebiten.KeyF12: 0x7B, ebiten.KeyNumpad0: 0x60, ebiten.KeyNumpad9: 0x69,
-		ebiten.KeyArrowLeft: 0x25, ebiten.KeyControlLeft: 0xA2, ebiten.KeyEnter: 0x0D,
-	}
-	for k, want := range cases {
-		if got, ok := VK(k); !ok || got != want {
-			t.Errorf("VK(%v)=%#x,%v want %#x", k, got, ok, want)
+func TestPlace(t *testing.T) {
+	for _, c := range []struct {
+		iw, ih, ww, wh int
+		want           image.Rectangle
+	}{
+		{1920, 1080, 1920, 1080, image.Rect(0, 0, 1920, 1080)},
+		{1920, 1080, 960, 1080, image.Rect(0, 270, 960, 810)},
+		{100, 100, 301, 200, image.Rect(50, 0, 250, 200)},
+		{1920, 1080, 0, 100, image.Rectangle{}},
+	} {
+		if got := Place(c.iw, c.ih, c.ww, c.wh); got != c.want {
+			t.Errorf("%v: got %v", c, got)
 		}
 	}
-	if _, ok := VK(ebiten.KeyMax + 1); ok {
-		t.Error("KeyMax+1 should be unmapped")
-	}
 }
 
-func TestFitLetterbox(t *testing.T) {
-	s, ox, oy := Fit(1920, 1080, 960, 1080)
-	if s != 0.5 || ox != 0 || oy != 270 {
-		t.Fatalf("got %v %v %v", s, ox, oy)
+func TestMap(t *testing.T) {
+	r := image.Rect(0, 270, 960, 810)
+	check := func(cx, cy int, wx, wy uint16, in bool) {
+		if x, y, ok := Map(cx, cy, r, 1920, 1080); x != wx || y != wy || ok != in {
+			t.Errorf("%d,%d: got %d,%d %v", cx, cy, x, y, ok)
+		}
 	}
-}
-
-func TestMapCursorZeroWindow(t *testing.T) {
-	if _, _, ok := MapCursor(1, 1, 1920, 1080, 0, 100); ok {
-		t.Fatal("ok")
-	}
-}
-
-func TestMapCursorInBars(t *testing.T) {
-	if _, _, ok := MapCursor(10, 10, 1920, 1080, 960, 1080); ok {
-		t.Fatal("bar should be !ok")
-	}
-	x, y, ok := MapCursor(10, 300, 1920, 1080, 960, 1080)
-	if !ok || x != 20 || y != 60 {
-		t.Fatalf("got %d %d %v", x, y, ok)
-	}
-}
-
-func TestMapCursorClampsEdge(t *testing.T) {
-	x, _, ok := MapCursor(1919, 300, 1920, 1080, 1920, 1080)
-	if !ok || x != 1919 {
-		t.Fatalf("got %d %v", x, ok)
+	check(10, 300, 20, 60, true)
+	check(10, 10, 20, 0, false)       // bar above
+	check(959, 809, 1918, 1078, true) // last pixel
+	check(5000, -5, 1919, 0, false)   // dragged outside
+	if _, _, ok := Map(0, 0, image.Rectangle{}, 1920, 1080); ok {
+		t.Error("empty picture")
 	}
 }

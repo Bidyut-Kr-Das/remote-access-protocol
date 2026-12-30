@@ -1,23 +1,28 @@
+// Package view holds the viewer's pure picture geometry.
 package view
 
-// Fit letterboxes an iw x ih image into a ww x wh window. scale is 0 for any non-positive dimension.
-func Fit(iw, ih, ww, wh int) (scale, ox, oy float64) {
+import (
+	"image"
+	"math"
+)
+
+// Place letterboxes an iw x ih picture into a ww x wh window on whole pixels. It is empty for bad sizes.
+func Place(iw, ih, ww, wh int) image.Rectangle {
 	if iw <= 0 || ih <= 0 || ww <= 0 || wh <= 0 {
-		return 0, 0, 0
+		return image.Rectangle{}
 	}
-	scale = min(float64(ww)/float64(iw), float64(wh)/float64(ih))
-	return scale, (float64(ww) - float64(iw)*scale) / 2, (float64(wh) - float64(ih)*scale) / 2
+	s := min(float64(ww)/float64(iw), float64(wh)/float64(ih))
+	w, h := max(int(math.Round(float64(iw)*s)), 1), max(int(math.Round(float64(ih)*s)), 1)
+	x, y := (ww-w)/2, (wh-h)/2
+	return image.Rect(x, y, x+w, y+h)
 }
 
-// MapCursor maps a window cursor position to image pixels; ok=false in the letterbox bars or on bad sizes.
-func MapCursor(cx, cy, iw, ih, ww, wh int) (x, y uint16, ok bool) {
-	s, ox, oy := Fit(iw, ih, ww, wh)
-	if s == 0 {
+// Map turns a window position into a position on a sw x sh screen shown in r. The result is always on
+// the screen; inside is false when the position was not on the picture.
+func Map(cx, cy int, r image.Rectangle, sw, sh int) (x, y uint16, inside bool) {
+	if r.Empty() || sw <= 0 || sh <= 0 {
 		return 0, 0, false
 	}
-	fx, fy := float64(cx)-ox, float64(cy)-oy
-	if fx < 0 || fy < 0 || fx >= float64(iw)*s || fy >= float64(ih)*s {
-		return 0, 0, false
-	}
-	return uint16(min(max(int(fx/s), 0), iw-1)), uint16(min(max(int(fy/s), 0), ih-1)), true
+	at := func(p, size, n int) uint16 { return uint16(min(max((p*n)/size, 0), n-1, 0xffff)) }
+	return at(cx-r.Min.X, r.Dx(), sw), at(cy-r.Min.Y, r.Dy(), sh), image.Pt(cx, cy).In(r)
 }
