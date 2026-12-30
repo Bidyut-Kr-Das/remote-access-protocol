@@ -16,7 +16,7 @@ flowchart LR
   VA <-- "UDP: WebRTC video, input, clipboard" --> HA
 ```
 
-Both connections run inside Tailscale, which is built into the app (`tsnet`, log upload off). Tailscale encrypts them and takes a direct path, or a relay when it cannot. RAP listens only on the Tailscale address, never on the local network.
+Both connections run inside Tailscale, which is built into the app (`tsnet`, log upload off). Tailscale encrypts them and takes a direct path, or a relay when it cannot. RAP listens only on the Tailscale address, never on the local network. It listens as long as the app runs; with sharing off it hangs up on callers.
 
 ## Finding a PC
 
@@ -58,7 +58,7 @@ sequenceDiagram
 
 | Channel | Stream ID | Delivery | Carries | Longest message |
 |---|---|---|---|---|
-| `control` | 0 | reliable, ordered | screen size, cursor picture, bye, buttons, wheel, keys, release | 65,541 bytes |
+| `control` | 0 | reliable, ordered | screen size, cursor picture, bye, buttons, wheel, keys, release, and the mouse position just before each button or wheel | 65,541 bytes |
 | `fast` | 1 | unordered, never resent | mouse movement, host cursor position, ping, pong | 16 bytes |
 | `clip` | 2 | reliable, ordered | clipboard text | 262,145 bytes |
 | video track | RTP, payload type 96 | NACK and keyframe requests | H.264, `packetization-mode=1` | 8 MiB a frame |
@@ -75,7 +75,7 @@ One message per data channel message: a type byte, then the payload. Integers ar
 | `0x02` | Cursor | host | `u8` hotX, hotY, width, height (1 to 128), then premultiplied RGBA |
 | `0x03` | CursorPos | host | `u16` x, `u16` y, `u8` visible |
 | `0x04` | Bye | either | empty; ended on purpose, do not reconnect |
-| `0x20` | MouseMove | viewer | `u16` x, `u16` y in host screen pixels |
+| `0x20` | MouseMove | viewer | `u16` x, `u16` y in host screen pixels, `u16` number |
 | `0x21` | Button | viewer | `u8` button (1 left, 2 right, 3 middle, 4 back, 5 forward), `u8` down |
 | `0x22` | Wheel | viewer | `i16` dx, `i16` dy |
 | `0x23` | Key | viewer | `u16` Windows virtual-key code (1 to 0xFE), `u8` down |
@@ -83,6 +83,8 @@ One message per data channel message: a type byte, then the payload. Integers ar
 | `0x30` | Ping | either | `u64` sender's time |
 | `0x31` | Pong | either | `u64` copied from the ping |
 | `0x40` | Clipboard | either | UTF-8 text, at most 256 KiB |
+
+The fast channel does not keep order, so mouse positions are numbered and one that a later one overtook is dropped. Before each button or wheel message the position is sent again on the control channel, so a click lands where it was aimed however bad the link is.
 
 A message with a wrong length, type or value ends the session. Input sent by a host is ignored.
 
@@ -110,21 +112,25 @@ A viewer that loses the link keeps the window and retries with growing pauses, u
 
 ## Bandwidth and picture size
 
-The viewer reports packet arrival times (transport-wide congestion control). The host estimates the link with Google congestion control (Pion `gcc`): start 1200 kbps, range 150 to 20000 kbps.
+The viewer reports packet arrival times every 50 ms (transport-wide congestion control). The host estimates the link from them with its own estimator, `internal/link/rate.go`, because Pion's `gcc` stayed near 1 Mbps on a perfect link when the screen was mostly quiet. It starts at 1500 kbps and stays between 150 and 20000 kbps.
 
+- Each packet's trip is compared with the fastest recent one. When even the quickest packets wait over 50 ms, a queue is standing: the estimate drops to 80% of what really got through.
+- It grows only while the link is being used, slowly near the rate that last proved too much, and holds while the screen is quiet.
+- On a far, lossy link (over 100 ms and 0.4% loss) it is also capped, because each lost packet costs its frame a round trip and smaller frames mostly arrive whole.
+- A frame leaves at 2.5 times the estimate, and at 1.2 times after the first 100 ms, so a keyframe does not flood the link.
 - The encoder gets 87% of the estimate. It drops at once when the estimate falls, and rises in steps of at most 25%.
 - Captures are skipped while more than 120 ms of data would be waiting, so a slow link loses frames instead of adding delay.
-- Size and frame rate follow the encoder budget. Going down takes 0.5 s, going up 3 s.
+- Size and frame rate follow the estimate. Going down takes 0.5 s below 85% of the row's rate, going up 2 s.
 
-| Budget from (kbps) | Width | fps |
+| Estimate from (kbps) | Width | fps |
 |---|---|---|
-| 7000 | 1920 | 60 |
-| 2500 | 1920 | 30 |
-| 1800 | 1600 | 30 |
-| 1200 | 1280 | 30 |
-| 650 | 1280 | 20 |
-| 380 | 1280 | 15 |
-| 200 | 960 | 15 |
+| 6000 | 1920 | 60 |
+| 3000 | 1920 | 30 |
+| 2400 | 1920 | 20 |
+| 1800 | 1600 | 20 |
+| 800 | 1280 | 20 |
+| 450 | 1280 | 15 |
+| 220 | 960 | 15 |
 | 0 | 640 | 10 |
 
 If scaling and encoding take over 45 ms, the width is reduced (not below 1280) for 30 s.
@@ -147,16 +153,27 @@ Not protected against:
 
 ## Measured on simulated links
 
-12 s per run. v2.1 is one TCP connection with a 3-frame window at 4 Mbps, which is how v2.1 streams. These runs sent filler frames at the estimated rate, not the output of a real encoder.
+On one PC (AMD Radeon 780M), 12 to 16 s per run, so the numbers vary by run. Real use between two PCs may differ.
 
-| Link | Version | fps | Frame delay p50 | p95 | Longest gap or freeze |
+The real thing: a moving 1080p picture through the real encoder and decoder (`go test -v -run OverBadLinks ./internal/host`, two runs).
+
+| Link | First picture | fps | Delay p50 | p95 | Longest freeze | Size |
+|---|---|---|---|---|---|---|
+| 20 Mbps, 100 ms RTT, 2% loss | 1.4 s | 60 | 70 ms | 173 to 237 ms | 252 to 271 ms | 1920x1080 |
+| 1.5 Mbps, 60 ms RTT | 1.7 to 2.3 s | 20 | 90 ms | 147 to 155 ms | 260 ms | 1280x720 |
+| 400 kbps, 60 ms RTT | 5 to 7.5 s | 10 | 112 ms | 274 to 356 ms | 0.8 to 1.5 s | 960x544 |
+
+Below about 500 kbps the first picture is slow, because the first keyframes are too large for the link.
+
+Against v2.1, with filler frames at the estimated rate, 30 a second (`go test -v -run TestStream ./internal/link`). v2.1 is one TCP connection with a 3-frame window at 4 Mbps, which is how v2.1 streams. v3 sent up to 20 Mbps, so its frames were several times larger.
+
+| Link | Version | fps | Frame delay p50 | p95 | Longest gap |
 |---|---|---|---|---|---|
 | Good: 20 ms RTT, 50 Mbps | v2.1 | 29.8 | 13 ms | | |
-| | WebRTC trial | 29.8 | 47 ms | | |
-| | v3 link | 30.0 | 14 ms | | 63 ms |
+| | v3 link | 29.9 | 22 ms | 23 ms | 55 ms |
 | 1.5 Mbps, 60 ms RTT | v2.1 | 10.5 | 250 ms | | |
-| | v3 link | 29.9 | 63 ms | | 73 ms |
+| | v3 link | 30.0 | 61 ms | 134 ms | 90 ms |
 | 100 ms RTT, 2% loss | v2.1 | 3.8 | 658 ms | | 643 ms |
-| | v3 link | 29.9 | 58 ms | 161 ms | 268 ms |
+| | v3 link | 30.0 | 128 ms | 189 ms | 253 ms |
 | 200 ms RTT, 2% loss | v2.1 | 3.3 | 556 ms | | 805 ms |
-| | v3 link | 29.9 | 210 ms | 468 ms | 690 ms |
+| | v3 link | 30.0 | 278 ms | 466 ms | 495 ms |
