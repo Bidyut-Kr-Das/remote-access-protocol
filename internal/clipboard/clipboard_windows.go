@@ -23,6 +23,8 @@ var (
 	globalFree      = kernel32.NewProc("GlobalFree")
 	globalLock      = kernel32.NewProc("GlobalLock")
 	globalUnlock    = kernel32.NewProc("GlobalUnlock")
+	registerFormat  = user32.NewProc("RegisterClipboardFormatW")
+	formatAvailable = user32.NewProc("IsClipboardFormatAvailable")
 )
 
 const (
@@ -53,6 +55,9 @@ func get() (string, error) {
 		return "", err
 	}
 	defer closeClipboard.Call()
+	if private() {
+		return "", nil
+	}
 	h, _, _ := getClipboard.Call(cfUnicodeText)
 	if h == 0 {
 		return "", nil // no text on the clipboard
@@ -63,6 +68,37 @@ func get() (string, error) {
 	}
 	defer globalUnlock.Call(h)
 	return windows.UTF16PtrToString((*uint16)(ptr(p))), nil
+}
+
+func format(name string) uintptr {
+	p, _ := windows.UTF16PtrFromString(name)
+	r, _, _ := registerFormat.Call(uintptr(unsafe.Pointer(p)))
+	return r
+}
+
+// private reports whether the owner of the open clipboard asked for it not to be recorded or synced,
+// as password managers do: learn.microsoft.com/windows/win32/dataxchg/clipboard-formats
+func private() bool {
+	if r, _, _ := formatAvailable.Call(format("ExcludeClipboardContentFromMonitorProcessing")); r != 0 {
+		return true
+	}
+	for _, name := range []string{"CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"} {
+		f := format(name)
+		if r, _, _ := formatAvailable.Call(f); r == 0 {
+			continue
+		}
+		h, _, _ := getClipboard.Call(f)
+		p, _, _ := globalLock.Call(h)
+		if p == 0 {
+			return true // cannot tell: keep it here
+		}
+		no := *(*uint32)(ptr(p)) == 0
+		globalUnlock.Call(h)
+		if no {
+			return true
+		}
+	}
+	return false
 }
 
 func set(text string) error {

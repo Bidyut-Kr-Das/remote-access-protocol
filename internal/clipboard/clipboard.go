@@ -24,7 +24,9 @@ func New() *Syncer { return &Syncer{Get: get, Set: set, Seq: seq} }
 
 // Run polls until done is closed, calling send for each new local text.
 func (s *Syncer) Run(done <-chan struct{}, send func(string)) {
+	s.mu.Lock() // Apply may already be running
 	s.seq = s.Seq()
+	s.mu.Unlock()
 	t := time.NewTicker(500 * time.Millisecond)
 	defer t.Stop()
 	for {

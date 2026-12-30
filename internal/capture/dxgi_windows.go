@@ -10,7 +10,17 @@ import (
 	"github.com/kbinani/screenshot"
 	"github.com/kirides/go-d3d/d3d11"
 	"github.com/kirides/go-d3d/outputduplication"
+	"golang.org/x/sys/windows"
 )
+
+// Without per-monitor awareness Windows reports scaled sizes and refuses DuplicateOutput1. The host
+// exe also declares it; this covers tests and other callers, and fails harmlessly when already set.
+func init() {
+	p := windows.NewLazySystemDLL("user32.dll").NewProc("SetProcessDpiAwarenessContext")
+	if p.Find() == nil { // Call panics if the proc is missing
+		p.Call(^uintptr(3)) // PER_MONITOR_AWARE_V2
+	}
+}
 
 // newDXGI duplicates output 0 of the default adapter. It fails when that output is not display 0
 // (e.g. hybrid-GPU laptops), so the caller falls back to GDI.
@@ -31,8 +41,8 @@ func newDXGI() (*dxgiGrabber, error) {
 		dev.Release()
 	}
 	b, err := dup.GetBounds()
-	if want := screenshot.GetDisplayBounds(0); err == nil && b != want {
-		err = fmt.Errorf("%w: DXGI output 0 %v is not display 0 %v", errBoundsMismatch, b, want)
+	if want := screenshot.GetDisplayBounds(primary()); err == nil && b != want {
+		err = fmt.Errorf("%w: DXGI output 0 %v is not the primary display %v", errBoundsMismatch, b, want)
 	}
 	if err != nil {
 		release()

@@ -57,7 +57,7 @@ func init() {
 			} else {
 				arr[n].Type = 1
 				*(*keybdInput)(unsafe.Pointer(&arr[n].Union)) = keybdInput{
-					wScan: e.Scan, dwFlags: e.Flags}
+					wVk: e.VK, wScan: e.Scan, dwFlags: e.Flags}
 			}
 		}
 		procSendInp.Call(uintptr(len(arr)), uintptr(unsafe.Pointer(&arr[0])), unsafe.Sizeof(arr[0]))

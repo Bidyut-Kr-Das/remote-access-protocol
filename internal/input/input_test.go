@@ -36,8 +36,8 @@ func TestMouseMoveScalesAndClamps(t *testing.T) {
 func TestKeyFlags(t *testing.T) {
 	got := rec(t)
 	in := NewInjector(1920, 1080)
-	in.Apply(protocol.Key{VK: 0x25, Down: 1})
-	in.Apply(protocol.Key{VK: 0x41, Down: 0})
+	in.Apply(protocol.Key{VK: 0x25, Down: true})
+	in.Apply(protocol.Key{VK: 0x41, Down: false})
 	if (*got)[0].Flags != KeyScancode|KeyExtended {
 		t.Fatalf("%#x", (*got)[0].Flags)
 	}
@@ -49,10 +49,10 @@ func TestKeyFlags(t *testing.T) {
 func TestReleaseUpsEverything(t *testing.T) {
 	got := rec(t)
 	in := NewInjector(1920, 1080)
-	in.Apply(protocol.Key{VK: 'A', Down: 1})
-	in.Apply(protocol.Key{VK: 'B', Down: 1})
-	in.Apply(protocol.Key{VK: 'A', Down: 1})
-	in.Apply(protocol.MouseButton{Button: 1, Down: 1})
+	in.Apply(protocol.Key{VK: 'A', Down: true})
+	in.Apply(protocol.Key{VK: 'B', Down: true})
+	in.Apply(protocol.Key{VK: 'A', Down: true})
+	in.Apply(protocol.Button{N: 1, Down: true})
 	*got = nil
 	in.Apply(protocol.Release{})
 	if len(*got) != 3 {
@@ -76,8 +76,21 @@ func TestReleaseUpsEverything(t *testing.T) {
 
 func TestWheel(t *testing.T) {
 	got := rec(t)
-	NewInjector(1920, 1080).Apply(protocol.MouseWheel{Delta: -120})
+	NewInjector(1920, 1080).Apply(protocol.Wheel{DY: -120})
 	if len(*got) != 1 || (*got)[0] != (Event{Mouse: true, Flags: MouseWheelF, Wheel: -120}) {
+		t.Fatalf("%+v", *got)
+	}
+}
+
+func TestXButtonsAndHorizontalWheel(t *testing.T) {
+	got := rec(t)
+	in := NewInjector(1920, 1080)
+	in.Apply(protocol.Button{N: 5, Down: true})
+	in.Apply(protocol.Wheel{DX: 120})
+	in.Release()
+	want := []Event{{Mouse: true, Flags: MouseXDown, Wheel: 2}, {Mouse: true, Flags: MouseHWheelF, Wheel: 120},
+		{Mouse: true, Flags: MouseXUp, Wheel: 2}}
+	if len(*got) != 3 || (*got)[0] != want[0] || (*got)[1] != want[1] || (*got)[2] != want[2] {
 		t.Fatalf("%+v", *got)
 	}
 }
