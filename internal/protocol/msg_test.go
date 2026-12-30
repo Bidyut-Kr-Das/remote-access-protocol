@@ -7,7 +7,7 @@ import (
 )
 
 var all = []Msg{Screen{1920, 1080}, Cursor{1, 2, 2, 1, []byte{1, 2, 3, 4, 5, 6, 7, 8}}, CursorPos{3, 4, true}, Bye{},
-	MouseMove{5, 6}, Button{2, true}, Wheel{-120, 240}, Key{0x41, true}, Release{}, Ping{7}, Pong{8}, Clipboard{"héllo"}}
+	MouseMove{5, 6, 7}, Button{2, true}, Wheel{-120, 240}, Key{0x41, true}, Release{}, Ping{7}, Pong{8}, Clipboard{"héllo"}}
 
 func TestRoundTrip(t *testing.T) {
 	for _, m := range all {

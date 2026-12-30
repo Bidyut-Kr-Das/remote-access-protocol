@@ -48,7 +48,8 @@ type (
 	// Bye says the host ended the session on purpose: do not reconnect.
 	Bye struct{}
 
-	MouseMove struct{ X, Y uint16 }
+	// MouseMove is numbered by package link, which drops one that a later one overtook.
+	MouseMove struct{ X, Y, N uint16 }
 	Button    struct {
 		N    byte // 1 left, 2 right, 3 middle, 4 back, 5 forward
 		Down bool
@@ -89,7 +90,7 @@ func (m CursorPos) append(b []byte) []byte {
 	return append(u16s(append(b, typeCursorPos), m.X, m.Y), flag(m.Visible))
 }
 func (Bye) append(b []byte) []byte         { return append(b, typeBye) }
-func (m MouseMove) append(b []byte) []byte { return u16s(append(b, typeMouseMove), m.X, m.Y) }
+func (m MouseMove) append(b []byte) []byte { return u16s(append(b, typeMouseMove), m.X, m.Y, m.N) }
 func (m Button) append(b []byte) []byte    { return append(b, typeButton, m.N, flag(m.Down)) }
 func (m Wheel) append(b []byte) []byte {
 	return u16s(append(b, typeWheel), uint16(m.DX), uint16(m.DY))
@@ -111,7 +112,7 @@ func FromViewer(m Msg) bool {
 
 func Marshal(m Msg) []byte { return m.append(nil) }
 
-var sizes = map[byte]int{typeScreen: 4, typeCursorPos: 5, typeBye: 0, typeMouseMove: 4, typeButton: 2,
+var sizes = map[byte]int{typeScreen: 4, typeCursorPos: 5, typeBye: 0, typeMouseMove: 6, typeButton: 2,
 	typeWheel: 4, typeKey: 3, typeRelease: 0, typePing: 8, typePong: 8}
 
 // Unmarshal checks everything: the bytes come from another PC. It does not keep b.
@@ -141,7 +142,7 @@ func Unmarshal(b []byte) (Msg, error) {
 	case typeBye:
 		return Bye{}, nil
 	case typeMouseMove:
-		return MouseMove{be.Uint16(p), be.Uint16(p[2:])}, nil
+		return MouseMove{be.Uint16(p), be.Uint16(p[2:]), be.Uint16(p[4:])}, nil
 	case typeButton:
 		if p[0] < 1 || p[0] > 5 {
 			return nil, ErrBad

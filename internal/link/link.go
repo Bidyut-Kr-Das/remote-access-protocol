@@ -13,8 +13,8 @@ import (
 	"github.com/pion/ice/v4"
 	"github.com/pion/interceptor"
 	"github.com/pion/interceptor/pkg/cc"
-	"github.com/pion/interceptor/pkg/gcc"
 	"github.com/pion/interceptor/pkg/nack"
+	"github.com/pion/interceptor/pkg/twcc"
 	"github.com/pion/logging"
 	"github.com/pion/rtcp"
 	"github.com/pion/webrtc/v4"
@@ -30,7 +30,7 @@ var (
 )
 
 const (
-	MinKbps, startKbps, MaxKbps = 150, 1200, 20000
+	MinKbps, startKbps, MaxKbps = 150, 1500, 20000
 
 	handshakeTime = 15 * time.Second
 	pingEvery     = 250 * time.Millisecond
@@ -64,11 +64,14 @@ type Conn struct {
 	heard atomic.Int64  // when the peer last sent anything
 
 	track *webrtc.TrackLocalStaticSample // host
-	bwe   chan cc.BandwidthEstimator
-	est   cc.BandwidthEstimator
+	rate  *rate
 	kf    atomic.Bool
 
 	rtt atomic.Int64 // smoothed
+
+	moveMu sync.Mutex
+	move   protocol.MouseMove // last one sent, or received
+	aim    protocol.MouseMove // received with the next click
 
 	onMsg   func(protocol.Msg)
 	onFrame func([]byte)
@@ -88,7 +91,7 @@ type Handlers struct {
 
 func newConn(sock net.PacketConn, peer net.IP, host bool, h Handlers) (*Conn, error) {
 	c := &Conn{host: host, sock: sock, chans: map[string]*webrtc.DataChannel{}, open: make(chan struct{}), done: make(chan struct{}),
-		bwe: make(chan cc.BandwidthEstimator, 1), onMsg: h.Msg, onFrame: h.Frame}
+		rate: newRate(), onMsg: h.Msg, onFrame: h.Frame}
 	m, r := &webrtc.MediaEngine{}, &interceptor.Registry{}
 	if err := m.RegisterCodec(webrtc.RTPCodecParameters{RTPCodecCapability: webrtc.RTPCodecCapability{
 		MimeType: webrtc.MimeTypeH264, ClockRate: 90000, SDPFmtpLine: "packetization-mode=1",
@@ -97,24 +100,21 @@ func newConn(sock net.PacketConn, peer net.IP, host bool, h Handlers) (*Conn, er
 		return nil, err
 	}
 	if host {
-		f, err := cc.NewInterceptor(func() (cc.BandwidthEstimator, error) {
-			return gcc.NewSendSideBWE(gcc.SendSideBWEInitialBitrate(startKbps*1000),
-				gcc.SendSideBWEMinBitrate(MinKbps*1000), gcc.SendSideBWEMaxBitrate(MaxKbps*1000))
-		})
+		f, err := cc.NewInterceptor(func() (cc.BandwidthEstimator, error) { return c.rate, nil })
 		if err != nil {
 			return nil, err
 		}
-		f.OnNewPeerConnection(func(_ string, e cc.BandwidthEstimator) { c.bwe <- e })
 		r.Add(f)
+		// Before the resender, so that a resent packet gets a number of its own for the estimate.
+		if err := webrtc.ConfigureTWCCHeaderExtensionSender(m, r); err != nil {
+			return nil, err
+		}
 		resend, err := nack.NewResponderInterceptor(nack.ResponderSize(4096))
 		if err != nil {
 			return nil, err
 		}
 		r.Add(resend)
-		if err := webrtc.ConfigureTWCCHeaderExtensionSender(m, r); err != nil {
-			return nil, err
-		}
-	} else if err := webrtc.ConfigureTWCCSender(m, r); err != nil {
+	} else if err := webrtc.ConfigureTWCCSenderWithOptions(m, r, twcc.SendInterval(50*time.Millisecond)); err != nil {
 		return nil, err
 	}
 	if err := webrtc.ConfigureRTCPReports(r); err != nil {
@@ -130,6 +130,8 @@ func newConn(sock net.PacketConn, peer net.IP, host bool, h Handlers) (*Conn, er
 	se.SetICETimeouts(2*time.Second, handshakeTime, 500*time.Millisecond) // watch gives up sooner
 	// A resent packet arrives a round trip late; the default window of 64 would reject it as a replay.
 	se.SetSRTPReplayProtectionWindow(8192)
+	se.SetSCTPRTOMin(150 * time.Millisecond) // the usual whole second is a long wait for a lost key
+	se.SetSCTPRTOMax(time.Second)
 	se.SetSCTPMaxMessageSize(protocol.MaxMessage)
 	pc, err := webrtc.NewAPI(webrtc.WithMediaEngine(m), webrtc.WithInterceptorRegistry(r), webrtc.WithSettingEngine(se)).
 		NewPeerConnection(webrtc.Configuration{})
@@ -190,7 +192,7 @@ func (c *Conn) use(d *webrtc.DataChannel, max int) {
 			go c.fail(ErrEnded)
 		default:
 			if protocol.FromViewer(msg) == c.host || isClip(msg) {
-				c.onMsg(msg)
+				c.deliver(msg, d.Label())
 			}
 		}
 	})
@@ -198,6 +200,37 @@ func (c *Conn) use(d *webrtc.DataChannel, max int) {
 }
 
 func isClip(m protocol.Msg) bool { _, ok := m.(protocol.Clipboard); return ok }
+
+// deliver passes m on. Mouse positions arrive on two channels: on the fast one in any order, so one
+// that was overtaken is dropped, and on the control one just before each click, to land it where it
+// was aimed even if the pointer has moved on since.
+func (c *Conn) deliver(m protocol.Msg, name string) {
+	c.moveMu.Lock()
+	defer c.moveMu.Unlock()
+	switch t := m.(type) {
+	case protocol.MouseMove:
+		if name == chanControl {
+			c.aim = t
+			return
+		}
+		if !after(t.N, c.move.N) {
+			return
+		}
+		c.move = t
+	case protocol.Button, protocol.Wheel:
+		if c.aim.N != 0 {
+			c.onMsg(c.aim)
+		}
+		c.onMsg(m)
+		if after(c.move.N, c.aim.N) {
+			c.onMsg(c.move)
+		} else {
+			c.move = c.aim
+		}
+		return
+	}
+	c.onMsg(m)
+}
 
 func (c *Conn) pong(m protocol.Pong) {
 	d := time.Now().UnixNano() - int64(m.T)
@@ -213,12 +246,33 @@ func (c *Conn) pong(m protocol.Pong) {
 // Send queues m on the channel it belongs to. Mouse movement may get lost, nothing else does.
 func (c *Conn) Send(m protocol.Msg) error {
 	name := chanControl
-	switch m.(type) {
-	case protocol.MouseMove, protocol.CursorPos, protocol.Ping, protocol.Pong:
+	switch t := m.(type) {
+	case protocol.MouseMove:
+		c.moveMu.Lock()
+		t.N = c.move.N + 1
+		c.move = t
+		c.moveMu.Unlock()
+		m, name = t, chanFast
+	case protocol.Button, protocol.Wheel:
+		// The position may be lost or late on the fast channel; a click must not land elsewhere.
+		c.moveMu.Lock()
+		at := c.move
+		at.N++
+		moved := c.move.N != 0
+		c.move = at
+		c.moveMu.Unlock()
+		if moved {
+			c.write(chanControl, at)
+		}
+	case protocol.CursorPos, protocol.Ping, protocol.Pong:
 		name = chanFast
 	case protocol.Clipboard:
 		name = chanClip
 	}
+	return c.write(name, m)
+}
+
+func (c *Conn) write(name string, m protocol.Msg) error {
 	select {
 	case <-c.done:
 		return c.err
@@ -433,7 +487,6 @@ func Accept(ctx context.Context, sig net.Conn, listen func() (net.PacketConn, er
 	if err := c.wait(ctx); err != nil {
 		return nil, err
 	}
-	c.est = <-c.bwe
 	return c, nil
 }
 
@@ -479,9 +532,10 @@ func (c *Conn) feedback(s *webrtc.RTPSender) {
 func (c *Conn) WantKeyFrame() bool { return c.kf.Swap(false) }
 
 // Kbps is what the link can carry right now, as estimated from the viewer's feedback.
-func (c *Conn) Kbps() int { return c.est.GetTargetBitrate() / 1000 }
+func (c *Conn) Kbps() int { return c.rate.get() }
 
-// SendFrame sends one Annex B access unit that stays on screen for about d.
+// SendFrame sends one Annex B access unit that stays on screen for about d. It blocks while the packets
+// are spread out, briefly unless the frame is far bigger than the link likes.
 func (c *Conn) SendFrame(au []byte, d time.Duration) error {
 	select {
 	case <-c.done:

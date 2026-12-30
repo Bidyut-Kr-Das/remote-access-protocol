@@ -409,3 +409,50 @@ type readWriter struct {
 
 func (x readWriter) Read(b []byte) (int, error)  { return x.r.Read(b) }
 func (x readWriter) Write(b []byte) (int, error) { return x.w.Write(b) }
+
+// TestClicksLandWhereAimed: on a bad link every click must follow its own position, and the pointer
+// must end where it was last put.
+func TestClicksLandWhereAimed(t *testing.T) {
+	t.Parallel()
+	l := netsim.New(netsim.Conditions{Delay: 20 * time.Millisecond, Loss: .2})
+	defer l.Close()
+	var mu sync.Mutex
+	var at protocol.MouseMove
+	clicks := 0
+	hh := Handlers{Msg: func(m protocol.Msg) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch m := m.(type) {
+		case protocol.MouseMove:
+			at = m
+		case protocol.Button:
+			if clicks++; int(at.X) != clicks*10 {
+				t.Errorf("click %d landed at %d", clicks, at.X)
+			}
+		}
+	}}
+	h, v := connect(l, 7, pw, pw, NewLimiter(), free, hh, quiet)
+	if h.err != nil || v.err != nil {
+		t.Fatal(h.err, v.err)
+	}
+	defer h.c.Close()
+	defer v.c.Close()
+	for i := 1; i <= 50; i++ {
+		for x := i*10 - 9; x <= i*10; x++ {
+			v.c.Send(protocol.MouseMove{X: uint16(x)})
+		}
+		v.c.Send(protocol.Button{N: 1, Down: true})
+		time.Sleep(20 * time.Millisecond)
+	}
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		mu.Lock()
+		done := clicks == 50 && at.X == 500
+		mu.Unlock()
+		if done {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatalf("%d clicks, pointer at %d", clicks, at.X)
+		}
+	}
+}
