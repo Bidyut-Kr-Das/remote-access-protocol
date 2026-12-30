@@ -4,9 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"log"
+	"os"
 	"runtime"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -45,6 +48,10 @@ var (
 	clsidDecoder = guid(0x62ce7e72, 0x4c71, 0x4d20, 0xb1, 0x5d, 0x45, 0x28, 0x31, 0xa8, 0x7d, 0x9d)
 	iidTransform = guid(0xbf94c121, 0x5b05, 0x4e6f, 0x80, 0x00, 0xba, 0x59, 0x89, 0x61, 0x41, 0x4d)
 	iidCodecAPI  = guid(0x901db4c7, 0x31ce, 0x41a2, 0x85, 0xdc, 0x8f, 0xa0, 0xbf, 0x41, 0xb8, 0xda)
+
+	iidEventGen     = guid(0x2cd0bd52, 0xbcd5, 0x4b89, 0xb6, 0x2c, 0xea, 0xdc, 0x0c, 0x03, 0x1e, 0x7d)
+	catVideoEncoder = guid(0xf79eac7d, 0xe545, 0x4387, 0xbd, 0xee, 0xd6, 0x47, 0xd7, 0xbd, 0xe4, 0x2a)
+	asyncUnlock     = guid(0xe5666d6b, 0x3422, 0x4eb6, 0xa4, 0x21, 0xda, 0x7d, 0xb1, 0xf8, 0xe2, 0x07)
 
 	mtMajorType     = guid(0x48eba18e, 0xf8c9, 0x4687, 0xbf, 0x11, 0x0a, 0x74, 0xc9, 0xf9, 0x6a, 0x8f)
 	mtSubtype       = guid(0xf7e34c9a, 0x42e8, 0x4714, 0xb7, 0x4b, 0xcb, 0x29, 0xd7, 0x2c, 0x35, 0xe5)
@@ -97,12 +104,30 @@ const (
 	bufSetCurrentLength = 6
 	// ICodecAPI
 	apiSetValue = 9
+	// IMFActivate
+	activateObject = 33
+	shutdownObject = 34
+	// IMFMediaEventGenerator, IMFMediaEvent
+	genGetEvent = 3
+	evGetType   = 33
+	evGetStatus = 35
+)
+
+const (
+	maxDim    = 4096
+	maxPixels = 4096 * 2304 // the Microsoft decoder's own limit
+	maxAU     = 16 << 20
+	maxOutput = 64 << 20
 )
 
 const (
 	mfeNeedMoreInput = 0xC00D6D72
 	mfeStreamChange  = 0xC00D6D61
 	mfeNoMoreTypes   = 0xC00D36B9
+	mfeNoEvents      = 0xC00D3E80
+
+	meNeedInput  = 601
+	meHaveOutput = 602
 
 	msgBeginStreaming = 0x10000000
 	msgStartOfStream  = 0x10000003
@@ -117,8 +142,12 @@ var (
 	mfCreateType     = mfplat.NewProc("MFCreateMediaType")
 	mfCreateSample   = mfplat.NewProc("MFCreateSample")
 	mfCreateMemBuf   = mfplat.NewProc("MFCreateMemoryBuffer")
+	mftEnumEx        = mfplat.NewProc("MFTEnumEx")
 	coCreateInstance = windows.NewLazySystemDLL("ole32.dll").NewProc("CoCreateInstance")
 )
+
+// preferHardware: on the Radeon 780M it uses a third of the CPU for up to 3 ms more encode time than software (TestMeasure).
+const preferHardware = true
 
 var (
 	startOnce sync.Once
@@ -128,7 +157,7 @@ var (
 // startup runs MFStartup once and keeps one thread in the MTA for the life of
 // the process. Any thread that never called CoInitialize then belongs to that
 // implicit MTA, so goroutines may migrate between OS threads freely; the
-// software H.264 MFTs are free-threaded, so no marshaling is involved.
+// H.264 MFTs are free-threaded, so no marshaling is involved.
 func startup() error {
 	startOnce.Do(func() {
 		if err := mfplat.Load(); err != nil {
@@ -164,7 +193,7 @@ var (
 // The result is cached.
 func Available() bool {
 	availOnce.Do(func() {
-		e, err := NewEncoder(64, 64, 30, 500)
+		e, err := newEncoder(64, 64, 30, 500, backendSoftware)
 		if err != nil {
 			return
 		}
@@ -290,6 +319,9 @@ func pull(t *com, dst []byte) ([]byte, uintptr, error) {
 	}
 	var ob outputBuffer
 	if info.flags&providesSamples == 0 {
+		if info.size > maxOutput {
+			return nil, 0, fmt.Errorf("h264: MFT wants a %d byte output buffer", info.size)
+		}
 		s, err := newSample(int(info.size), nil)
 		if err != nil {
 			return nil, 0, err
@@ -307,34 +339,132 @@ func pull(t *com, dst []byte) ([]byte, uintptr, error) {
 	return out, 0, err
 }
 
-// Encoder turns RGBA frames into H.264 Annex B access units.
+// Encoder turns RGBA frames into H.264 Annex B access units, on the GPU's
+// encoder MFT when there is one and on the Microsoft software MFT otherwise.
 // It is not safe for concurrent use.
 type Encoder struct {
-	mft, api   *com
-	w, h       int
-	pw, ph     int
-	fps, frame int64
-	nv12       []byte
+	mft, api         *com
+	activate, events *com // hardware (async) MFT only
+	needIn, haveOut  int  // async events not yet consumed
+	w, h             int
+	pw, ph           int
+	kbps             int
+	fps, frame       int64
+	nv12             []byte
 }
 
+type backend int
+
+const (
+	backendAuto backend = iota
+	backendSoftware
+	backendHardware
+)
+
+// eventWait bounds every wait on the hardware MFT; past it the software MFT takes over.
+const eventWait = 500 * time.Millisecond
+
 // NewEncoder creates a low-latency Baseline H.264 encoder for w×h frames.
+// RAP_SOFTWARE_CODEC=1 disables the hardware encoder.
 func NewEncoder(w, h, fps, bitrateKbps int) (*Encoder, error) {
-	if w <= 0 || h <= 0 || fps <= 0 || bitrateKbps <= 0 {
+	return newEncoder(w, h, fps, bitrateKbps, backendAuto)
+}
+
+func newEncoder(w, h, fps, kbps int, b backend) (*Encoder, error) {
+	if w <= 0 || h <= 0 || w > maxDim || h > maxDim || fps <= 0 || fps > 1000 || !validKbps(kbps) {
 		return nil, errors.New("h264: bad encoder parameters")
 	}
-	t, err := createMFT(&clsidEncoder)
-	if err != nil {
+	if err := startup(); err != nil {
 		return nil, err
 	}
-	e := &Encoder{mft: t, w: w, h: h, pw: pad16(w), ph: pad16(h), fps: int64(fps)}
-	if err := e.init(bitrateKbps); err != nil {
-		e.Close()
+	e := &Encoder{w: w, h: h, pw: pad16(w), ph: pad16(h), fps: int64(fps), kbps: kbps}
+	e.nv12 = make([]byte, e.pw*e.ph*3/2)
+	if b == backendHardware || b == backendAuto && preferHardware && os.Getenv("RAP_SOFTWARE_CODEC") != "1" {
+		err := e.openHardware()
+		if err == nil {
+			return e, nil
+		}
+		if b == backendHardware {
+			return nil, err
+		}
+	}
+	if err := e.openSoftware(); err != nil {
 		return nil, err
 	}
 	return e, nil
 }
 
-func (e *Encoder) init(kbps int) error {
+func validKbps(kbps int) bool { return kbps > 0 && kbps <= 1_000_000 }
+
+// Hardware reports whether frames are currently encoded by a hardware MFT.
+func (e *Encoder) Hardware() bool { return e.events != nil }
+
+func (e *Encoder) openSoftware() error {
+	t, err := createMFT(&clsidEncoder)
+	if err != nil {
+		return err
+	}
+	e.mft = t
+	if err := e.init(); err != nil {
+		e.Close()
+		return err
+	}
+	return nil
+}
+
+func (e *Encoder) openHardware() error {
+	in := struct{ major, sub windows.GUID }{mediaTypeVideo, formatNV12}
+	out := struct{ major, sub windows.GUID }{mediaTypeVideo, formatH264}
+	category := catVideoEncoder // a GUID by value is passed as a pointer to a copy
+	var list **com
+	var n uint32
+	if hr, _, _ := mftEnumEx.Call(uintptr(unsafe.Pointer(&category)), 0x04|0x40, // HARDWARE | SORTANDFILTER
+		uintptr(unsafe.Pointer(&in)), uintptr(unsafe.Pointer(&out)),
+		uintptr(unsafe.Pointer(&list)), uintptr(unsafe.Pointer(&n))); failed(hr) {
+		return hrErr("MFTEnumEx", hr)
+	}
+	if list == nil {
+		return errors.New("h264: no hardware encoder")
+	}
+	defer windows.CoTaskMemFree(unsafe.Pointer(list))
+	err := errors.New("h264: no hardware encoder")
+	for _, a := range unsafe.Slice(list, n) {
+		if e.mft != nil {
+			a.release()
+			continue
+		}
+		e.activate = a
+		if err = e.activateHardware(); err != nil {
+			e.Close()
+		}
+	}
+	if e.mft != nil {
+		return nil
+	}
+	return err
+}
+
+func (e *Encoder) activateHardware() error {
+	if hr := e.activate.call(activateObject, uintptr(unsafe.Pointer(&iidTransform)), uintptr(unsafe.Pointer(&e.mft))); failed(hr) {
+		return hrErr("ActivateObject", hr)
+	}
+	var attrs *com
+	if hr := e.mft.call(mftGetAttributes, uintptr(unsafe.Pointer(&attrs))); failed(hr) {
+		return hrErr("encoder GetAttributes", hr)
+	}
+	err := setU32(attrs, &asyncUnlock, 1)
+	attrs.release()
+	if err != nil {
+		return err
+	}
+	if hr := e.mft.call(0, uintptr(unsafe.Pointer(&iidEventGen)), uintptr(unsafe.Pointer(&e.events))); failed(hr) {
+		return hrErr("QueryInterface(IMFMediaEventGenerator)", hr)
+	}
+	return e.init()
+}
+
+// init configures the transform; both backends share it.
+func (e *Encoder) init() error {
 	t := e.mft
 	if hr := t.call(0, uintptr(unsafe.Pointer(&iidCodecAPI)), uintptr(unsafe.Pointer(&e.api))); failed(hr) {
 		return hrErr("QueryInterface(ICodecAPI)", hr)
@@ -348,12 +478,13 @@ func (e *Encoder) init(kbps int) error {
 		v   uint32
 	}{
 		{&apiRateControl, 0}, // eAVEncCommonRateControlMode_CBR
-		{&apiMeanBitrate, uint32(kbps * 1000)},
+		{&apiMeanBitrate, uint32(e.kbps * 1000)},
 		// GOP counts sent frames (the host sends only on change): long keeps IDRs rare and small, still self-heals after a viewer decode error.
 		{&apiGOPSize, uint32(10 * e.fps)},
 		{&apiBFrames, 0},
 	} {
-		if hr := setCodecU32(e.api, s.key, s.v); failed(hr) {
+		// Drivers may refuse optional settings; one-in-one-out is enforced at run time anyway.
+		if hr := setCodecU32(e.api, s.key, s.v); failed(hr) && (e.events == nil || s.key == &apiMeanBitrate) {
 			return hrErr("ICodecAPI.SetValue", hr)
 		}
 	}
@@ -363,7 +494,7 @@ func (e *Encoder) init(kbps int) error {
 	}
 	defer out.release()
 	if err := errors.Join(
-		setU32(out, &mtAvgBitrate, uint32(kbps*1000)),
+		setU32(out, &mtAvgBitrate, uint32(e.kbps*1000)),
 		setU64(out, &mtFrameRate, uint32(e.fps), 1),
 		setU64(out, &mtFrameSize, uint32(e.pw), uint32(e.ph)),
 		setU32(out, &mtInterlace, 2), // MFVideoInterlace_Progressive
@@ -391,12 +522,12 @@ func (e *Encoder) init(kbps int) error {
 	}
 	t.call(mftProcessMessage, msgBeginStreaming, 0)
 	t.call(mftProcessMessage, msgStartOfStream, 0)
-	e.nv12 = make([]byte, e.pw*e.ph*3/2)
 	return nil
 }
 
 // Encode compresses one w×h frame and returns its access unit (Annex B).
-// The first frame is an IDR with SPS/PPS.
+// The first frame is an IDR with SPS/PPS, as is the first one after the
+// hardware encoder fails and the software one takes over.
 func (e *Encoder) Encode(img *image.RGBA) ([]byte, error) {
 	if e.mft == nil {
 		return nil, errors.New("h264: encoder closed")
@@ -405,17 +536,32 @@ func (e *Encoder) Encode(img *image.RGBA) ([]byte, error) {
 		return nil, fmt.Errorf("h264: frame %dx%d, encoder %dx%d", b.Dx(), b.Dy(), e.w, e.h)
 	}
 	rgbaToNV12(img, e.pw, e.ph, e.nv12)
+	au, err := e.encodeNV12()
+	if err != nil && e.events != nil {
+		log.Printf("%v; switching to the software encoder", err)
+		e.Close()
+		if err := e.openSoftware(); err != nil {
+			return nil, err
+		}
+		return e.encodeNV12()
+	}
+	return au, err
+}
+
+func (e *Encoder) encodeNV12() ([]byte, error) {
 	s, err := newSample(len(e.nv12), e.nv12)
 	if err != nil {
 		return nil, err
 	}
+	defer s.release()
 	const tick = 10_000_000 // 100 ns units
 	s.call(smpSetSampleTime, uintptr(e.frame*tick/e.fps))
 	s.call(smpSetSampleDuration, uintptr(tick/e.fps))
 	e.frame++
-	hr := e.mft.call(mftProcessInput, 0, uintptr(unsafe.Pointer(s)), 0)
-	s.release()
-	if failed(hr) {
+	if e.events != nil {
+		return e.encodeAsync(s)
+	}
+	if hr := e.mft.call(mftProcessInput, 0, uintptr(unsafe.Pointer(s)), 0); failed(hr) {
 		return nil, hrErr("encoder ProcessInput", hr)
 	}
 	var au []byte
@@ -434,13 +580,110 @@ func (e *Encoder) Encode(img *image.RGBA) ([]byte, error) {
 	}
 }
 
+// encodeAsync feeds one frame and demands its output before any further input.
+func (e *Encoder) encodeAsync(s *com) ([]byte, error) {
+	deadline := time.Now().Add(eventWait)
+	if err := e.await(&e.needIn, deadline); err != nil {
+		return nil, err
+	}
+	if hr := e.mft.call(mftProcessInput, 0, uintptr(unsafe.Pointer(s)), 0); failed(hr) {
+		return nil, hrErr("encoder ProcessInput", hr)
+	}
+	for try := 0; try < 3; try++ {
+		if err := e.await(&e.haveOut, deadline); err != nil {
+			return nil, err
+		}
+		au, hr, err := pull(e.mft, nil)
+		switch {
+		case err != nil:
+			return nil, err
+		case hr == mfeStreamChange:
+			var t *com
+			if hr := e.mft.call(mftGetOutputAvailableType, 0, 0, uintptr(unsafe.Pointer(&t))); failed(hr) {
+				return nil, hrErr("encoder GetOutputAvailableType", hr)
+			}
+			hr := e.mft.call(mftSetOutputType, 0, uintptr(unsafe.Pointer(t)), 0)
+			t.release()
+			if failed(hr) {
+				return nil, hrErr("encoder SetOutputType", hr)
+			}
+		case failed(hr):
+			return nil, hrErr("encoder ProcessOutput", hr)
+		case len(au) == 0:
+			return nil, errors.New("h264: hardware encoder returned an empty frame")
+		default:
+			return dropFiller(au), nil
+		}
+	}
+	return nil, errors.New("h264: hardware encoder keeps changing its output type")
+}
+
+// await consumes one counted event, polling so that a stuck driver cannot block.
+func (e *Encoder) await(count *int, deadline time.Time) error {
+	for *count == 0 {
+		var ev *com
+		hr := e.events.call(genGetEvent, 1, uintptr(unsafe.Pointer(&ev))) // MF_EVENT_FLAG_NO_WAIT
+		if hr == mfeNoEvents {
+			if time.Now().After(deadline) {
+				return errors.New("h264: hardware encoder timed out")
+			}
+			time.Sleep(200 * time.Microsecond)
+			continue
+		}
+		if failed(hr) {
+			return hrErr("GetEvent", hr)
+		}
+		var typ uint32
+		var status int32
+		ev.call(evGetType, uintptr(unsafe.Pointer(&typ)))
+		ev.call(evGetStatus, uintptr(unsafe.Pointer(&status)))
+		ev.release()
+		if status < 0 {
+			return hrErr("hardware encoder event", uintptr(status))
+		}
+		switch typ {
+		case meNeedInput:
+			e.needIn++
+		case meHaveOutput:
+			e.haveOut++
+		}
+	}
+	*count--
+	return nil
+}
+
+// SetBitrate changes the target rate from the next frame on, keeping the
+// stream going (no new encoder, no IDR).
+func (e *Encoder) SetBitrate(kbps int) error {
+	if e.api == nil {
+		return errors.New("h264: encoder closed")
+	}
+	if !validKbps(kbps) {
+		return fmt.Errorf("h264: bad bitrate %d kbps", kbps)
+	}
+	if hr := setCodecU32(e.api, &apiMeanBitrate, uint32(kbps*1000)); failed(hr) {
+		if e.events == nil {
+			return hrErr("AVEncCommonMeanBitRate", hr)
+		}
+		e.kbps = kbps
+		e.Close()
+		return e.openSoftware()
+	}
+	e.kbps = kbps
+	return nil
+}
+
 // ForceKeyFrame makes the next Encode emit an IDR frame.
 func (e *Encoder) ForceKeyFrame() error {
 	if e.api == nil {
 		return errors.New("h264: encoder closed")
 	}
 	if hr := setCodecU32(e.api, &apiForceKeyFrm, 1); failed(hr) {
-		return hrErr("AVEncVideoForceKeyFrame", hr)
+		if e.events == nil {
+			return hrErr("AVEncVideoForceKeyFrame", hr)
+		}
+		e.Close() // a fresh software encoder starts with an IDR
+		return e.openSoftware()
 	}
 	return nil
 }
@@ -450,9 +693,15 @@ func (e *Encoder) Close() {
 	if e == nil {
 		return
 	}
+	e.events.release()
 	e.api.release()
 	e.mft.release()
-	e.api, e.mft = nil, nil
+	if e.activate != nil {
+		e.activate.call(shutdownObject) // an async MFT holds threads and GPU memory until shut down
+		e.activate.release()
+	}
+	e.activate, e.events, e.api, e.mft = nil, nil, nil, nil
+	e.needIn, e.haveOut = 0, 0
 }
 
 // Decoder turns H.264 Annex B access units back into RGBA frames.
@@ -535,55 +784,82 @@ func (d *Decoder) setOutput() error {
 	defer cur.release()
 	var size uint64
 	cur.call(attrGetUINT64, uintptr(unsafe.Pointer(&mtFrameSize)), uintptr(unsafe.Pointer(&size)))
-	d.stride, d.rows = int(size>>32), int(uint32(size))
+	cols, rows := int(size>>32), int(uint32(size))
 	var stride uint32
 	if hr := cur.call(attrGetUINT32, uintptr(unsafe.Pointer(&mtDefaultStride)), uintptr(unsafe.Pointer(&stride))); !failed(hr) && int32(stride) > 0 {
-		d.stride = int(stride)
+		cols = int(stride)
 	}
+	if cols <= 0 || rows <= 0 || cols > 2*maxDim || rows > 2*maxDim {
+		d.stride, d.rows = 0, 0
+		return fmt.Errorf("h264: decoder reports %dx%d", cols, rows)
+	}
+	d.stride, d.rows = cols, rows
 	return nil
 }
 
 // Decode feeds one access unit and returns the decoded frame cropped to w×h,
 // or (nil, nil) when the decoder has no output yet.
 func (d *Decoder) Decode(au []byte, w, h int) (*image.RGBA, error) {
-	if d.mft == nil {
-		return nil, errors.New("h264: decoder closed")
+	img := new(image.RGBA)
+	ok, err := d.DecodeTo(img, au, w, h)
+	if !ok || err != nil {
+		return nil, err
 	}
-	if len(au) == 0 {
-		return nil, errors.New("h264: empty access unit")
+	return img, nil
+}
+
+// DecodeTo is Decode writing into dst, which is resized to w×h reusing its
+// pixel buffer. ok is false when there is no frame yet (dst is then untouched).
+// The input comes from a remote peer, so every size is bounded and checked.
+func (d *Decoder) DecodeTo(dst *image.RGBA, au []byte, w, h int) (ok bool, err error) {
+	if d.mft == nil {
+		return false, errors.New("h264: decoder closed")
+	}
+	if len(au) == 0 || len(au) > maxAU {
+		return false, fmt.Errorf("h264: access unit of %d bytes", len(au))
+	}
+	if w <= 0 || h <= 0 || w > maxDim || h > maxDim || w*h > maxPixels {
+		return false, fmt.Errorf("h264: bad frame size %dx%d", w, h)
 	}
 	s, err := newSample(len(au), au)
 	if err != nil {
-		return nil, err
+		return false, err
 	}
 	hr := d.mft.call(mftProcessInput, 0, uintptr(unsafe.Pointer(s)), 0)
 	s.release()
 	if failed(hr) {
-		return nil, hrErr("decoder ProcessInput", hr)
+		return false, hrErr("decoder ProcessInput", hr)
 	}
-	var img *image.RGBA
-	for {
+	for range 16 { // bounded: corrupt input must not spin here
 		out, hr, err := pull(d.mft, d.buf[:0])
 		if err != nil {
-			return nil, err
+			return false, err
 		}
 		switch {
 		case hr == mfeNeedMoreInput:
-			return img, nil
+			return ok, nil
 		case hr == mfeStreamChange:
 			if err := d.setOutput(); err != nil {
-				return nil, err
+				return false, err
 			}
 			continue
 		case failed(hr):
-			return nil, hrErr("decoder ProcessOutput", hr)
+			return false, hrErr("decoder ProcessOutput", hr)
 		}
 		d.buf = out
-		if d.stride < w || d.rows < h || len(out) < d.stride*d.rows*3/2 {
-			return nil, fmt.Errorf("h264: decoded %dx%d (%d bytes) smaller than %dx%d", d.stride, d.rows, len(out), w, h)
+		if w+w&1 > d.stride || h > d.rows || len(out) < d.stride*d.rows+d.stride*((h+1)/2) {
+			return false, fmt.Errorf("h264: decoded %dx%d (%d bytes) smaller than %dx%d", d.stride, d.rows, len(out), w, h)
 		}
-		img = nv12ToRGBA(out, d.stride, d.rows, w, h)
+		if n := 4 * w * h; cap(dst.Pix) < n {
+			dst.Pix = make([]byte, n)
+		} else {
+			dst.Pix = dst.Pix[:n]
+		}
+		dst.Stride, dst.Rect = 4*w, image.Rect(0, 0, w, h)
+		nv12Into(dst, out, d.stride, d.rows)
+		ok = true
 	}
+	return false, errors.New("h264: decoder does not drain")
 }
 
 // Close releases the decoder. It is safe to call more than once.

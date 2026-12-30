@@ -19,15 +19,6 @@ func nalTypes(b []byte) []int {
 	return ts
 }
 
-func hasNAL(b []byte, t int) bool {
-	for _, x := range nalTypes(b) {
-		if x == t {
-			return true
-		}
-	}
-	return false
-}
-
 // movingRect draws a gradient with a white rectangle offset by frame i.
 func movingRect(w, h, i int) *image.RGBA {
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
@@ -83,7 +74,7 @@ func TestRoundTrip(t *testing.T) {
 			if len(au) == 0 {
 				t.Fatalf("%dx%d frame %d: empty AU", c.w, c.h, i)
 			}
-			if i == 0 && !(hasNAL(au, 7) && hasNAL(au, 8) && hasNAL(au, 5)) {
+			if i == 0 && !(hasNAL(au, 7) && hasNAL(au, 8) && IsKeyFrame(au)) {
 				t.Fatalf("first AU lacks SPS/PPS/IDR: NALs %v", nalTypes(au))
 			}
 			t1 := time.Now()
@@ -135,7 +126,7 @@ func TestForceKeyFrame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hasNAL(au, 5) {
+	if !IsKeyFrame(au) {
 		t.Fatalf("forced frame NALs %v, want IDR (5)", nalTypes(au))
 	}
 }

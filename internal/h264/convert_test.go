@@ -36,7 +36,8 @@ func TestNV12RoundTrip(t *testing.T) {
 		pw, ph := pad16(c.w), pad16(c.h)
 		buf := make([]byte, pw*ph*3/2)
 		rgbaToNV12(img, pw, ph, buf)
-		out := nv12ToRGBA(buf, pw, ph, c.w, c.h)
+		out := image.NewRGBA(image.Rect(0, 0, c.w, c.h))
+		nv12Into(out, buf, pw, ph)
 		if b := out.Bounds(); b.Dx() != c.w || b.Dy() != c.h {
 			t.Fatalf("%s: bounds %v", c.name, b)
 		}
@@ -78,7 +79,8 @@ func TestNV12ToRGBACropsWithStride(t *testing.T) {
 		buf[y*stride] = 235
 		buf[y*stride+1] = 16
 	}
-	out := nv12ToRGBA(buf, stride, rows, 4, 2)
+	out := image.NewRGBA(image.Rect(0, 0, 4, 2))
+	nv12Into(out, buf, stride, rows)
 	if b := out.Bounds(); b.Dx() != 4 || b.Dy() != 2 {
 		t.Fatalf("bounds %v", b)
 	}
