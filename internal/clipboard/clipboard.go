@@ -14,6 +14,7 @@ type Syncer struct {
 	Get func() (string, error)
 	Set func(string) error
 	Seq func() uint32 // cheap change counter, so Get only runs on real change
+	On  func() bool   // optional: while false nothing is read, and the latest text goes out once it is true again
 
 	mu   sync.Mutex
 	last string // last text seen locally or applied from peer
@@ -27,7 +28,7 @@ func (s *Syncer) Run(done <-chan struct{}, send func(string)) {
 	s.mu.Lock() // Apply may already be running
 	s.seq = s.Seq()
 	s.mu.Unlock()
-	t := time.NewTicker(500 * time.Millisecond)
+	t := time.NewTicker(100 * time.Millisecond) // copy, switch window, paste must work
 	defer t.Stop()
 	for {
 		select {
@@ -42,6 +43,9 @@ func (s *Syncer) Run(done <-chan struct{}, send func(string)) {
 }
 
 func (s *Syncer) poll() (string, bool) {
+	if s.On != nil && !s.On() {
+		return "", false
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if n := s.Seq(); n == s.seq {

@@ -16,7 +16,7 @@ flowchart LR
   VA <-- "UDP: WebRTC video, input, clipboard" --> HA
 ```
 
-Both connections run inside Tailscale, which is built into the app (`tsnet`, log upload off). Tailscale encrypts them and takes a direct path, or a relay when it cannot. RAP listens only on the Tailscale address, never on the local network. It listens as long as the app runs; with sharing off it hangs up on callers.
+Both connections run inside Tailscale, which is built into the app (`tsnet`, log upload off). Tailscale encrypts them and takes a direct path, or a relay when it cannot. RAP listens only on the Tailscale address, never on the local network. Release builds also leave out Tailscale's "PeerAPI" (build tag `ts_omit_peerapiserver`), which would open a TCP port on every network. What stays open there is the UDP port of Tailscale's encrypted transport. RAP listens as long as it runs; with sharing off it hangs up on callers.
 
 ## Finding a PC
 
@@ -93,13 +93,14 @@ A message with a wrong length, type or value ends the session. Input sent by a h
 | What | Value |
 |---|---|
 | Handshake, including connection setup | 15 s |
-| Unfinished handshakes at once | 4 |
+| Unfinished handshakes at once | 12, and 3 from one address |
 | Handshake blob | 16 KiB (first CPace message: 48 bytes) |
 | Viewers at once | 1; the same Tailscale address may take over its own dropped session |
 | Wrong passwords | 5 from one address, or 30 in total, then locked out until 1 minute without a counted try |
 | Ping | every 250 ms from both ends |
 | Link counted as lost | 4 s of silence |
 | Host releases held keys | 1.5 s of silence |
+| Ending a session | nothing more is let in at once; the connection closes within 1.3 s |
 | Unsent data | above 4 KiB mouse positions are dropped; above 1 MiB the session ends |
 
 A viewer that loses the link keeps the window and retries with growing pauses, up to 3 s, until it succeeds, the user closes the window, or the host answers wrong password, busy or version mismatch.
@@ -139,7 +140,7 @@ If scaling and encoding take over 45 ms, the width is reduced (not below 1280) f
 
 Protected against:
 
-- Others on the local network or internet: nothing listens there, and Tailscale encrypts the traffic.
+- Others on the local network or internet: only Tailscale's encrypted UDP transport is open there.
 - Other Tailscale accounts, including devices shared into yours: refused before the password step.
 - Guessing the password: each try needs a live connection, is rate limited, and recorded traffic does not help to guess offline.
 - Someone between the two PCs, including a relay: without the password they cannot swap in their own WebRTC keys.
@@ -147,7 +148,7 @@ Protected against:
 Not protected against:
 
 - Anyone who has both a device on your Tailscale account and the password. They get full control as your Windows user.
-- Malware or another person already using either PC. The clipboard is synced both ways during a session.
+- Malware or another person already using either PC. The clipboard is synced both ways while the viewing window has the focus.
 - A device on your account making wrong guesses to lock everyone out for a while.
 - Admin prompts and the lock screen cannot be controlled (planned for v3.1).
 

@@ -62,3 +62,19 @@ func TestPollSkipsEmptyAndOversize(t *testing.T) {
 		t.Fatal("sent oversize")
 	}
 }
+
+func TestOffHoldsTheLatestText(t *testing.T) {
+	f, on := &fake{}, false
+	s := f.syncer()
+	s.On = func() bool { return on }
+	for _, text := range []string{"secret", "latest"} {
+		f.text, f.seq = text, f.seq+1
+		if got, ok := s.poll(); ok {
+			t.Fatalf("sent %q while off", got)
+		}
+	}
+	on = true
+	if got, ok := s.poll(); !ok || got != "latest" {
+		t.Fatalf("got %q %v", got, ok)
+	}
+}

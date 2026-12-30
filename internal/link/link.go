@@ -76,9 +76,10 @@ type Conn struct {
 	onMsg   func(protocol.Msg)
 	onFrame func([]byte)
 
-	done chan struct{}
-	once sync.Once
-	err  error
+	ending atomic.Bool // End was called: nothing more is let in
+	done   chan struct{}
+	once   sync.Once
+	err    error
 }
 
 // Handlers are called from the connection's goroutines; they must not block for long.
@@ -191,7 +192,7 @@ func (c *Conn) use(d *webrtc.DataChannel, max int) {
 		case protocol.Bye:
 			go c.fail(ErrEnded)
 		default:
-			if protocol.FromViewer(msg) == c.host || isClip(msg) {
+			if (protocol.FromViewer(msg) == c.host || isClip(msg)) && !c.ending.Load() {
 				c.deliver(msg, d.Label())
 			}
 		}
@@ -301,10 +302,11 @@ func (c *Conn) Close() { c.fail(ErrClosed) }
 
 // End closes the session and tells the other side it was on purpose, so it does not reconnect.
 func (c *Conn) End() {
+	c.ending.Store(true)
 	if c.Send(protocol.Bye{}) == nil {
 		select { // the other side hangs up on hearing it
 		case <-c.done:
-		case <-time.After(300*time.Millisecond + c.RTT()):
+		case <-time.After(300*time.Millisecond + min(c.RTT(), time.Second)): // the other side can fake the RTT
 		}
 	}
 	c.Close()

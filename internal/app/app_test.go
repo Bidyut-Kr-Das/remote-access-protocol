@@ -252,7 +252,7 @@ func TestTakesOverItsOwnSession(t *testing.T) {
 	go w.Close()
 	r.viewer.Cancel()
 	r.wait("viewer done", func() bool { return r.viewer.State().Phase == ui.Idle })
-	g := &guest{addr: old.addr, conn: old.conn, gone: make(chan struct{})}
+	g := &guest{addr: old.addr, conn: old.conn, cancel: func() {}, gone: make(chan struct{})}
 	r.host.mu.Lock()
 	r.host.guest = g // as if the host never heard of the end
 	r.host.mu.Unlock()
@@ -261,7 +261,7 @@ func TestTakesOverItsOwnSession(t *testing.T) {
 	r.host.mu.Lock()
 	r.host.guest.addr = "10.9.9.9"
 	r.host.mu.Unlock()
-	if err := r.host.claim(&guest{addr: "10.0.0.2"}); !errors.Is(err, link.ErrBusy) {
+	if err := r.host.claim(&guest{addr: "10.0.0.2", password: r.host.State().Password}); !errors.Is(err, link.ErrBusy) {
 		t.Errorf("another PC got in: %v", err)
 	}
 }
@@ -309,6 +309,7 @@ func TestKickAndSharingOff(t *testing.T) {
 	for name, end := range map[string]func(*rig){
 		"kick":     func(r *rig) { r.host.Kick() },
 		"off":      func(r *rig) { r.host.SetSharing(false) },
+		"password": func(r *rig) { r.host.NewPassword() },
 		"sign out": func(r *rig) { r.host.SignOut() },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -328,6 +329,23 @@ func TestKickAndSharingOff(t *testing.T) {
 				r.wait("signed out", func() bool { r.hostNet.mu.Lock(); defer r.hostNet.mu.Unlock(); return r.hostNet.out })
 			}
 		})
+	}
+}
+
+// One device must not take every place in the queue by connecting and saying nothing.
+func TestSilentCallers(t *testing.T) {
+	r := newRig(t)
+	n := &simNet{l: r.l, me: r.l.B, peer: r.l.A}
+	for i := range maxFromOne + 1 {
+		var c net.Conn
+		r.wait("host up", func() (ok bool) { c, _ = n.Dial(t.Context(), hostID); return c != nil })
+		defer c.Close()
+		c.SetReadDeadline(time.Now().Add(time.Second))
+		_, err := c.Read(make([]byte, 1))
+		var ne net.Error
+		if hungUp := !errors.As(err, &ne) || !ne.Timeout(); hungUp != (i == maxFromOne) {
+			t.Errorf("caller %d hung up on: %v (%v)", i, hungUp, err)
+		}
 	}
 }
 

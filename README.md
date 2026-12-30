@@ -66,7 +66,7 @@ The **Saved PCs** tab keeps up to 3 PCs you have connected to. You can name them
 
 If the connection drops, the window shows **Reconnecting** and keeps trying. Close the window to stop.
 
-Text you copy on one PC can be pasted on the other (text only, up to 256 KB).
+Text you copy on one PC can be pasted on the other (text only, up to 256 KB). This works while the viewing window is in front. What you copy while you work in other windows stays on your PC until you go back to the viewing window; then the last text you copied is sent.
 
 ## When someone views your PC
 
@@ -77,7 +77,7 @@ The left side of RAP turns teal. It shows who is connected, for how long, and th
 Windows also shows a notification when someone connects, even if the window is closed. If you turned notifications off, or Do not disturb is on, look at the window or the log instead.
 
 - **Sharing switch.** Turn it off and nobody can connect to this PC. While someone is connected the switch is not in the window: right-click the tray icon and untick **Share this PC**, which also disconnects them.
-- **New password.** RAP makes the password for you. The round-arrow button makes a new one. It does not disconnect anyone, and it is hidden while someone is connected. To shut a person out: disconnect them first, then make a new password or turn sharing off.
+- **New password.** RAP makes the password for you. The round-arrow button makes a new one. It is hidden while someone is connected. To shut a person out: disconnect them first, then make a new password or turn sharing off.
 
 While a session is running, RAP keeps the shared PC and its screen from going to sleep.
 
@@ -104,7 +104,7 @@ RAP itself keeps only these two on your PC:
 
 ## Security
 
-- **Only your own Tailscale account can reach your PC.** RAP listens only inside Tailscale, never on your local network or the open internet.
+- **Only your own Tailscale account can reach your PC.** RAP listens only inside Tailscale. On your local network and the internet, only Tailscale's own encrypted port is open.
 - **A password on top of that.** The password is never sent. Each side proves that it knows it (using a method called CPace), so someone who records the traffic cannot try passwords against it later.
 - **Guessing is slowed down.** 5 wrong passwords from one device, or 30 from all devices together, lock further tries until 1 minute passes without a counted try.
 - **Encrypted from end to end**, including when the traffic goes through a Tailscale relay.
@@ -114,7 +114,7 @@ RAP itself keeps only these two on your PC:
 It does **not** protect you against:
 
 - Someone who controls a device on your Tailscale account **and** knows the password. They get full control as your Windows user.
-- Malware, or another person, on either PC. Programs running as your Windows user can read what you can read, including the password. During a session the clipboard is shared both ways.
+- Malware, or another person, on either PC. Programs running as your Windows user can read what you can read, including the password. During a session the clipboard is shared both ways while the viewing window is in front.
 - A device on your account that keeps guessing wrong on purpose, to lock everyone out for a while.
 
 So protect your Tailscale account well, and keep the password private.
@@ -207,8 +207,10 @@ powershell -ExecutionPolicy Bypass -File installer\build.ps1 -Version 3.0.0
 For a quick build of just the app:
 
 ```powershell
-go build -ldflags "-H windowsgui" -o rap.exe ./cmd/rap
+go build -tags ts_omit_peerapiserver -ldflags "-H windowsgui" -o rap.exe ./cmd/rap
 ```
+
+The tag keeps Tailscale from opening an extra port on your local network.
 
 ### Tests
 

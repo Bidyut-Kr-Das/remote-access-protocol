@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
+	"tailscale.com/feature/buildfeatures"
 
 	"rap/internal/app"
 	"rap/internal/clipboard"
@@ -71,6 +72,15 @@ func run(hidden bool) error {
 		debug.SetCrashOutput(f.file, debug.CrashOptions{})
 	}
 	log.Printf("RAP %s", version)
+	if buildfeatures.HasPeerAPIServer {
+		log.Print("built without -tags ts_omit_peerapiserver: Tailscale opens a port on the local network")
+	}
+	// Tailscale's own settings, meant for other programs, could sign RAP in somewhere else.
+	for _, kv := range os.Environ() {
+		if k, _, _ := strings.Cut(kv, "="); strings.HasPrefix(strings.ToUpper(k), "TS_") {
+			os.Unsetenv(k)
+		}
+	}
 
 	set, err := app.Load(dir)
 	if err != nil {

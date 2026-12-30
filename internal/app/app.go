@@ -4,6 +4,7 @@ package app
 import (
 	"context"
 	"errors"
+	"maps"
 	"net"
 	"path/filepath"
 	"strings"
@@ -68,7 +69,8 @@ type App struct {
 	mu      sync.Mutex
 	set     *settings
 	guest   *guest
-	left    guest // the last one to leave, since then
+	quiet   map[string]time.Time // addresses whose refusal was logged just now
+	left    guest                // the last one to leave, since then
 	phase   ui.Phase
 	fault   ui.Fault
 	target  string
@@ -79,7 +81,9 @@ type App struct {
 type guest struct {
 	addr, id, name string
 	since          time.Time
-	conn           *link.Conn // nil while connecting
+	password       string
+	conn           *link.Conn         // nil while connecting
+	cancel         context.CancelFunc // stops connecting
 	gone           chan struct{}
 }
 
@@ -99,7 +103,7 @@ func Load(dir string) (Settings, error) {
 func (s Settings) ID() string { return s.s.ID }
 
 func New(s Settings, p Parts) *App {
-	a := &App{p: p, set: s.s, lim: link.NewLimiter()}
+	a := &App{p: p, set: s.s, lim: link.NewLimiter(), quiet: map[string]time.Time{}}
 	a.ctx, a.end = context.WithCancel(context.Background())
 	a.goDo(a.listen)
 	return a
@@ -141,12 +145,15 @@ func (a *App) change(f func(*settings)) {
 	}
 }
 
+// NewPassword also ends the session of whoever got in with the old one.
 func (a *App) NewPassword() {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	if err := a.set.newPassword(); err != nil {
+	err := a.set.newPassword()
+	a.mu.Unlock()
+	if err != nil {
 		a.p.Logf("new password not saved: %v", err)
 	}
+	a.Kick()
 }
 
 func (a *App) Rename(id, name string) {
@@ -217,10 +224,14 @@ func (a *App) sharing() bool {
 	return !a.set.SharingOff
 }
 
-const maxHandshakes = 4
+const (
+	maxHandshakes = 12
+	maxFromOne    = 3 // so one device cannot keep the others out
+)
 
 func (a *App) accept(ln net.Listener) {
-	slots := make(chan struct{}, maxHandshakes)
+	var mu sync.Mutex
+	total, from := 0, map[string]int{}
 	for {
 		sig, err := ln.Accept()
 		if err != nil {
@@ -230,31 +241,64 @@ func (a *App) accept(ln net.Listener) {
 			sig.Close()
 			continue
 		}
-		select {
-		case slots <- struct{}{}:
-		default:
+		addr, _, _ := net.SplitHostPort(sig.RemoteAddr().String())
+		mu.Lock()
+		full := total >= maxHandshakes || from[addr] >= maxFromOne
+		if !full {
+			total++
+			from[addr]++
+		}
+		mu.Unlock()
+		if full {
 			sig.Close()
 			continue
 		}
-		a.goDo(func() { a.serve(sig, func() { <-slots }) })
+		a.goDo(func() {
+			a.serve(sig, addr, func() {
+				mu.Lock()
+				defer mu.Unlock()
+				total--
+				if from[addr]--; from[addr] == 0 {
+					delete(from, addr)
+				}
+			})
+		})
 	}
 }
 
-func (a *App) serve(sig net.Conn, ready func()) {
+// refused logs why a caller did not get in, at most every 10 s for one address, or a caller could push
+// older lines out of the log.
+func (a *App) refused(addr, format string, args ...any) {
+	a.mu.Lock()
+	now := time.Now()
+	maps.DeleteFunc(a.quiet, func(_ string, t time.Time) bool { return now.Sub(t) > 10*time.Second })
+	_, quiet := a.quiet[addr]
+	if !quiet {
+		a.quiet[addr] = now
+	}
+	a.mu.Unlock()
+	if !quiet {
+		a.p.Logf(format, args...)
+	}
+}
+
+func (a *App) serve(sig net.Conn, addr string, ready func()) {
 	var once sync.Once
 	defer once.Do(ready)
 	ctx, cancel := context.WithTimeout(a.ctx, 5*time.Second)
 	id, name, err := a.p.Net.Who(ctx, sig.RemoteAddr())
 	cancel()
 	if err != nil {
-		a.p.Logf("refused a caller: %v", err)
+		a.refused(addr, "refused a caller: %v", err)
 		sig.Close()
 		return
 	}
-	addr, _, _ := net.SplitHostPort(sig.RemoteAddr().String())
-	g := &guest{addr: addr, id: id, name: name, gone: make(chan struct{})}
+	ctx, cancel = context.WithCancel(a.ctx)
+	defer cancel()
+	g := &guest{addr: addr, id: id, name: name, cancel: cancel, gone: make(chan struct{})}
 	a.mu.Lock()
-	password, self := a.set.password, a.set.ID
+	self := a.set.ID
+	g.password = a.set.password
 	a.mu.Unlock()
 	claimed := false
 	defer func() {
@@ -271,20 +315,23 @@ func (a *App) serve(sig net.Conn, ready func()) {
 		}
 	}()
 	sharer := a.p.NewSharer()
-	c, err := link.Accept(a.ctx, sig, a.p.Net.Packets, self, password, a.lim, func() error {
+	c, err := link.Accept(ctx, sig, a.p.Net.Packets, self, g.password, a.lim, func() error {
 		err := a.claim(g)
 		claimed = err == nil
 		return err
 	}, sharer.Handlers())
+	letGo := func() { sharer.Handlers().Msg(protocol.Release{}) } // input can arrive before the session starts
 	if err != nil {
-		a.p.Logf("%s (%s) did not get in: %v", name, id, err)
+		letGo()
+		a.refused(addr, "%s (%s) did not get in: %v", name, id, err)
 		return
 	}
 	once.Do(ready)
 	a.mu.Lock()
-	if a.guest != g || a.set.SharingOff { // taken over or switched off meanwhile
+	if a.guest != g || a.set.SharingOff || ctx.Err() != nil { // taken over, switched off or kicked meanwhile
 		a.mu.Unlock()
 		c.End()
+		letGo()
 		return
 	}
 	g.conn, g.since = c, time.Now()
@@ -304,13 +351,14 @@ func (a *App) serve(sig net.Conn, ready func()) {
 func (a *App) claim(g *guest) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.set.SharingOff {
+	if a.set.SharingOff || a.set.password != g.password {
 		return link.ErrBusy
 	}
 	if old := a.guest; old != nil {
 		if old.addr != g.addr {
 			return link.ErrBusy
 		}
+		old.cancel()
 		if old.conn != nil {
 			go old.conn.Close()
 		}
@@ -319,13 +367,15 @@ func (a *App) claim(g *guest) error {
 	return nil
 }
 
-// Kick ends the session of whoever views this PC.
+// Kick ends the session of whoever views this PC or is about to.
 func (a *App) Kick() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if g := a.guest; g != nil && g.conn != nil {
-		c := g.conn
-		a.goDo(c.End)
+	if g := a.guest; g != nil {
+		g.cancel()
+		if c := g.conn; c != nil {
+			a.goDo(c.End)
+		}
 	}
 }
 

@@ -20,6 +20,8 @@ function Assert-Exit([string]$What) { if ($LASTEXITCODE -ne 0) { throw "$What fa
 
 Set-Location (Split-Path $PSScriptRoot)
 $env:CGO_ENABLED = '0'
+# Without this Tailscale opens a TCP port on every network, also the local one, for features RAP does not use.
+$env:GOFLAGS = '-tags=ts_omit_peerapiserver'
 
 if ($Test) {
     # A CRLF checkout makes gofmt list every file, so look again with LF endings.

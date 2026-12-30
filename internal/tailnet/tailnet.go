@@ -183,9 +183,10 @@ func (n *Node) Close() error {
 	return err
 }
 
-// Listen accepts viewers. It sees the Tailscale network only, never the local network.
+// Listen accepts viewers. It sees the Tailscale network only, never the local network. IPv4 only, which
+// every device has, so that each caller has one address to count its wrong passwords by.
 func (n *Node) Listen() (net.Listener, error) {
-	return n.ts.Listen("tcp", ":"+strconv.Itoa(Port))
+	return n.ts.Listen("tcp4", ":"+strconv.Itoa(Port))
 }
 
 // Packets opens a UDP socket on this PC's Tailscale address, for one session.
@@ -235,7 +236,7 @@ func (n *Node) find(ctx context.Context, id string) (*ipnstate.PeerStatus, error
 		return nil, err
 	}
 	for _, p := range s.Peer { // an old sign-in of the same PC can linger, but offline
-		if p.Online && p.UserID == s.Self.UserID && idOf(p.HostName) == id && len(p.TailscaleIPs) > 0 {
+		if p.Online && p.UserID == s.Self.UserID && idOf(p.HostName) == id && len(p.TailscaleIPs) > 0 && !p.IsTagged() {
 			return p, nil
 		}
 	}

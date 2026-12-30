@@ -71,6 +71,7 @@ type child struct {
 	ww, wh       int // our window, in pixels
 	up           bool
 	focused      bool
+	blurred      time.Time // when it lost the focus
 	minimised    bool
 	mouseX       int
 	mouseY       int
@@ -124,11 +125,9 @@ func Main(r io.Reader, w io.Writer) error {
 
 	stop, written := make(chan struct{}), make(chan struct{})
 	go func() { defer close(written); c.write(w, stop) }()
-	go c.clip.Run(stop, func(s string) {
-		if c.connected() {
-			c.emit(protocol.Clipboard{Text: s})
-		}
-	})
+	// Only while this window is in use: the other PC has no business with what is copied meanwhile.
+	c.clip.On = func() bool { return c.inUse(0) }
+	go c.clip.Run(stop, func(s string) { c.emit(protocol.Clipboard{Text: s}) })
 	aus := make(chan []byte, 1)
 	go c.decode(aus)
 	go func() {
@@ -210,10 +209,11 @@ func (c *child) write(w io.Writer, stop <-chan struct{}) {
 	}
 }
 
-func (c *child) connected() bool {
+// inUse is whether the window is connected and has the focus, or had it within grace.
+func (c *child) inUse(grace time.Duration) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.up
+	return c.up && (c.focused || time.Since(c.blurred) < grace)
 }
 
 func (c *child) read(r io.Reader, aus chan<- []byte) error {
@@ -253,7 +253,7 @@ func (c *child) setConnected(up bool) {
 
 func (c *child) message(m protocol.Msg) {
 	if clip, ok := m.(protocol.Clipboard); ok {
-		if c.connected() {
+		if c.inUse(2 * time.Second) { // copied there just before switching windows
 			c.clip.Apply(clip.Text)
 		}
 		return
@@ -381,6 +381,9 @@ func (c *child) toggleFullscreen() {
 
 func (c *child) focus(on bool) {
 	c.mu.Lock()
+	if c.focused && !on {
+		c.blurred = time.Now()
+	}
 	c.focused = on
 	c.mu.Unlock()
 	c.updateActive()

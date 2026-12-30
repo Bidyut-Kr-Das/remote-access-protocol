@@ -9,6 +9,7 @@ import (
 	"net"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -457,5 +458,34 @@ func TestClicksLandWhereAimed(t *testing.T) {
 		if time.Now().After(end) {
 			t.Fatalf("%d clicks, pointer at %d", clicks, at.X)
 		}
+	}
+}
+
+// TestKickIsFinal: a viewer that ignores the goodbye and fakes its delay gets nothing in any more.
+func TestKickIsFinal(t *testing.T) {
+	t.Parallel()
+	l := netsim.New(netsim.Conditions{Delay: time.Millisecond})
+	defer l.Close()
+	var keys atomic.Int32
+	h, v := connect(l, 7, pw, pw, NewLimiter(), free, Handlers{Msg: func(protocol.Msg) { keys.Add(1) }}, quiet)
+	if h.err != nil || v.err != nil {
+		t.Fatal(h.err, v.err)
+	}
+	defer v.c.Close()
+	v.c.Send(protocol.Key{VK: 65, Down: true})
+	for end := time.Now().Add(3 * time.Second); keys.Load() == 0 && time.Now().Before(end); {
+		time.Sleep(time.Millisecond)
+	}
+	h.c.ending.Store(true)
+	v.c.Send(protocol.Key{VK: 66, Down: true})
+	time.Sleep(200 * time.Millisecond)
+	if n := keys.Load(); n != 1 {
+		t.Errorf("%d keys came in, want 1", n)
+	}
+	h.c.rtt.Store(int64(10 * time.Second))
+	start := time.Now()
+	h.c.End()
+	if d := time.Since(start); d > 1500*time.Millisecond {
+		t.Errorf("ending took %v", d)
 	}
 }
