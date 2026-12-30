@@ -1,0 +1,7 @@
+// Not fed to rc.exe. rsrc_windows_amd64.syso (icon, manifest, version info) is made by
+// go-winres from installer/winres.json, rap.ico and rap.exe.manifest. Regenerate with,
+// from the repository root:
+//
+//   go run github.com/tc-hib/go-winres@v0.3.3 make --in installer/winres.json --out cmd/rap/rsrc --arch amd64
+//
+// installer/build.ps1 stamps the release version into it for one build, then restores it.
