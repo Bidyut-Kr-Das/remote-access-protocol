@@ -42,7 +42,13 @@ func cpuTime() time.Duration {
 
 func init() {
 	realChild = func() {
-		noHook = true
+		noHook = os.Getenv("RAP_KEYS") == ""
+		if !noHook {
+			inFront = func() bool { return true } // Windows may refuse to bring the test to the front
+			testStart = func(c *child) { time.AfterFunc(2*time.Second, func() { c.focus(true) }) }
+			Main(os.Stdin, os.Stdout)
+			return
+		}
 		dir := os.Getenv("RAP_SHOTS")
 		var mu sync.Mutex
 		rep := report{Drawn: map[int]int64{}}

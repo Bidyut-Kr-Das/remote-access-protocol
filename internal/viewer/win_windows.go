@@ -83,6 +83,13 @@ var (
 	noHook bool // the window test must not take the keyboard from whoever is using the PC
 )
 
+var inFront = func() bool {
+	h := hwnd.Load()
+	fg, _, _ := pForeground.Call()
+	iconic, _, _ := pIsIconic.Call(h)
+	return h != 0 && fg == h && iconic == 0
+}
+
 func animationsEnabled() bool {
 	on := int32(1)
 	pSysParams.Call(0x1042, 0, uintptr(unsafe.Pointer(&on)), 0) // SPI_GETCLIENTAREAANIMATION
@@ -167,12 +174,9 @@ func hookThread(c *child, started chan struct{}) {
 	// lParam is Windows' memory, so it is declared as the pointer it is.
 	proc := windows.NewCallback(func(code int32, w uintptr, k *keyEvent) uintptr {
 		if code == 0 {
-			h := hwnd.Load()
-			fg, _, _ := pForeground.Call()
-			iconic, _, _ := pIsIconic.Call(h)
 			down, _, _ := pKeyState.Call(uintptr(k.vk))
 			up := k.flags&0x80 != 0 // LLKHF_UP
-			switch f.filter(k.vk, k.scan, up, h != 0 && fg == h && iconic == 0, down&0x8000 != 0) {
+			switch f.filter(k.vk, k.scan, up, inFront(), down&0x8000 != 0) {
 			case keyForward:
 				c.in.Key(uint16(k.vk), !up)
 				return 1
