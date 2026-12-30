@@ -98,6 +98,9 @@ func pct(d []time.Duration, p float64) time.Duration {
 
 // TestStream sends 30 fps at the estimated rate and types at the same time, as a real session does.
 func TestStream(t *testing.T) {
+	if testing.Short() {
+		t.Skip("speed depends on the PC")
+	}
 	const ms, fps, dur = time.Millisecond, 30, 15 * time.Second
 	for _, c := range []struct {
 		name           string
