@@ -231,6 +231,30 @@ func TestCutIsNoticedAndRedialWorks(t *testing.T) {
 	v.c.Close()
 }
 
+func TestOnlyViewersSendInput(t *testing.T) {
+	t.Parallel()
+	l := netsim.New(netsim.Conditions{})
+	defer l.Close()
+	atHost, atViewer := make(chan protocol.Msg, 10), make(chan protocol.Msg, 10)
+	h, v := connect(l, 7, pw, pw, NewLimiter(), free, Handlers{Msg: func(m protocol.Msg) { atHost <- m }},
+		Handlers{Msg: func(m protocol.Msg) { atViewer <- m }, Frame: func([]byte) {}})
+	if h.err != nil || v.err != nil {
+		t.Fatal(h.err, v.err)
+	}
+	defer h.c.Close()
+	defer v.c.Close()
+	h.c.Send(protocol.Key{VK: 65, Down: true})
+	h.c.Send(protocol.Screen{W: 1, H: 1})
+	v.c.Send(protocol.Screen{W: 2, H: 2})
+	v.c.Send(protocol.Key{VK: 66, Down: true})
+	if m := <-atViewer; m != (protocol.Screen{W: 1, H: 1}) {
+		t.Errorf("viewer took %#v", m)
+	}
+	if m := <-atHost; m != (protocol.Key{VK: 66, Down: true}) {
+		t.Errorf("host took %#v", m)
+	}
+}
+
 func TestRefusals(t *testing.T) {
 	t.Parallel()
 	l := netsim.New(netsim.Conditions{})
@@ -251,6 +275,13 @@ func TestRefusals(t *testing.T) {
 	busy := func() error { return ErrBusy }
 	if h, v := try(pw, busy); !errors.Is(h, ErrBusy) || !errors.Is(v, ErrBusy) {
 		t.Errorf("busy: host %v, viewer %v", h, v)
+	}
+	for range 2 * maxTries { // a line that drops mid-handshake is not a guess
+		c, peer := net.Pipe()
+		go func() { c.Write([]byte(hello + "\x00\x30half")); c.Close() }()
+		if err := authHost(peer, id, pw, l.B.Addr.String(), lim, nil); err == nil {
+			t.Error("half a handshake passed")
+		}
 	}
 	claimed := false
 	for range maxTries {
@@ -346,6 +377,10 @@ func TestLimiter(t *testing.T) {
 	}
 	if l.Try("new") {
 		t.Error("many devices together are not limited")
+	}
+	l.Undo("0")
+	if !l.Try("0") {
+		t.Error("an attempt taken back still counts")
 	}
 }
 

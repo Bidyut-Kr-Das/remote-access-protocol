@@ -55,6 +55,7 @@ var channels = []struct {
 
 // Conn is one live session, seen from either end.
 type Conn struct {
+	host  bool
 	pc    *webrtc.PeerConnection
 	sock  net.PacketConn
 	chans map[string]*webrtc.DataChannel
@@ -83,7 +84,7 @@ type Handlers struct {
 }
 
 func newConn(sock net.PacketConn, peer net.IP, host bool, h Handlers) (*Conn, error) {
-	c := &Conn{sock: sock, chans: map[string]*webrtc.DataChannel{}, open: make(chan struct{}), done: make(chan struct{}),
+	c := &Conn{host: host, sock: sock, chans: map[string]*webrtc.DataChannel{}, open: make(chan struct{}), done: make(chan struct{}),
 		bwe: make(chan cc.BandwidthEstimator, 1), onMsg: h.Msg, onFrame: h.Frame}
 	m, r := &webrtc.MediaEngine{}, &interceptor.Registry{}
 	if err := m.RegisterCodec(webrtc.RTPCodecParameters{RTPCodecCapability: webrtc.RTPCodecCapability{
@@ -183,11 +184,15 @@ func (c *Conn) use(d *webrtc.DataChannel, max int) {
 		case protocol.Pong:
 			c.pong(msg)
 		default:
-			c.onMsg(msg)
+			if protocol.FromViewer(msg) == c.host || isClip(msg) {
+				c.onMsg(msg)
+			}
 		}
 	})
 	d.OnClose(func() { go c.fail(ErrLost) })
 }
+
+func isClip(m protocol.Msg) bool { _, ok := m.(protocol.Clipboard); return ok }
 
 func (c *Conn) pong(m protocol.Pong) {
 	d := time.Now().UnixNano() - int64(m.T)

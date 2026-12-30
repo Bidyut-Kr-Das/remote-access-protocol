@@ -100,6 +100,15 @@ func (m Ping) append(b []byte) []byte      { return be.AppendUint64(append(b, ty
 func (m Pong) append(b []byte) []byte      { return be.AppendUint64(append(b, typePong), m.T) }
 func (m Clipboard) append(b []byte) []byte { return append(append(b, typeClipboard), m.Text...) }
 
+// FromViewer reports whether m is input, which only a viewer may send.
+func FromViewer(m Msg) bool {
+	switch m.(type) {
+	case MouseMove, Button, Wheel, Key, Release:
+		return true
+	}
+	return false
+}
+
 func Marshal(m Msg) []byte { return m.append(nil) }
 
 var sizes = map[byte]int{typeScreen: 4, typeCursorPos: 5, typeBye: 0, typeMouseMove: 4, typeButton: 2,

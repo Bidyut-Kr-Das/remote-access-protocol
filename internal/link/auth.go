@@ -155,10 +155,17 @@ func authHost(c io.ReadWriter, hostID, password, peer string, lim *Limiter, deci
 		}
 		return errProtocol
 	}
-	// Count the attempt before answering: hanging up after our reply must not be a free guess.
+	// Counted up front, so parallel connections cannot all guess before the first one fails. Our reply
+	// tells nothing about the password: only a wrong proof is a guess, a dropped connection is not.
 	if !lim.Try(peer) {
 		return refuse(stLocked)
 	}
+	guessed := false
+	defer func() {
+		if !guessed {
+			lim.Undo(peer)
+		}
+	}()
 	msgA, err := readBlob(c, 48)
 	if err != nil {
 		return err
@@ -176,9 +183,9 @@ func authHost(c io.ReadWriter, hostID, password, peer string, lim *Limiter, deci
 	}
 	offer, ok := open(key, "viewer", msg)
 	if !ok {
+		guessed = true
 		return refuse(stWrong)
 	}
-	lim.Reset(peer)
 	answer, err := decide(offer)
 	if errors.Is(err, ErrBusy) {
 		return refuse(stBusy)
@@ -189,7 +196,7 @@ func authHost(c io.ReadWriter, hostID, password, peer string, lim *Limiter, deci
 	return writeBlob(c, append([]byte{stOK}, sealed(key, "host", answer, offer)...))
 }
 
-// Limiter slows password guessing: maxTries unproven attempts lock a peer out for lockout, and
+// Limiter slows password guessing: maxTries wrong passwords lock a peer out for lockout, and
 // maxTotal from everyone together lock everyone out, so many devices cannot share the guessing.
 type Limiter struct {
 	mu    sync.Mutex
@@ -243,12 +250,12 @@ func (l *Limiter) Try(peer string) bool {
 	return true
 }
 
-// Reset forgets peer's attempts after it proved the password.
-func (l *Limiter) Reset(peer string) {
+// Undo takes back one attempt that was not a wrong password.
+func (l *Limiter) Undo(peer string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if p := l.peers[peer]; p != nil {
-		l.total.n = max(l.total.n-p.n, 0)
-		delete(l.peers, peer)
+	if p := l.peers[peer]; p != nil && p.n > 0 {
+		p.n--
+		l.total.n = max(l.total.n-1, 0)
 	}
 }
