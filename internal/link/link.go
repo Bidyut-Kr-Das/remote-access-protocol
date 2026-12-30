@@ -25,6 +25,7 @@ import (
 
 var (
 	ErrLost   = errors.New("link: connection lost")
+	ErrEnded  = errors.New("link: ended by the other side")
 	ErrClosed = errors.New("link: closed")
 )
 
@@ -81,6 +82,8 @@ type Conn struct {
 type Handlers struct {
 	Msg   func(protocol.Msg)
 	Frame func(au []byte) // viewer: one Annex B access unit, in order, starting at a keyframe
+
+	Proven func() // viewer, optional: the password was right, the connection is being set up
 }
 
 func newConn(sock net.PacketConn, peer net.IP, host bool, h Handlers) (*Conn, error) {
@@ -183,6 +186,8 @@ func (c *Conn) use(d *webrtc.DataChannel, max int) {
 			c.Send(protocol.Pong{T: msg.T})
 		case protocol.Pong:
 			c.pong(msg)
+		case protocol.Bye:
+			go c.fail(ErrEnded)
 		default:
 			if protocol.FromViewer(msg) == c.host || isClip(msg) {
 				c.onMsg(msg)
@@ -239,6 +244,17 @@ func (c *Conn) Done() <-chan struct{} { return c.done }
 func (c *Conn) Err() error { return c.err }
 
 func (c *Conn) Close() { c.fail(ErrClosed) }
+
+// End closes the session and tells the other side it was on purpose, so it does not reconnect.
+func (c *Conn) End() {
+	if c.Send(protocol.Bye{}) == nil {
+		select { // the other side hangs up on hearing it
+		case <-c.done:
+		case <-time.After(300*time.Millisecond + c.RTT()):
+		}
+	}
+	c.Close()
+}
 
 func (c *Conn) fail(err error) {
 	c.once.Do(func() {
@@ -370,6 +386,9 @@ func dial(ctx context.Context, sig net.Conn, sock net.PacketConn, hostID, passwo
 	answer, err := authViewer(sig, hostID, password, offer)
 	if err != nil {
 		return fail(err)
+	}
+	if h.Proven != nil {
+		h.Proven()
 	}
 	if err := c.remote(answer, webrtc.SDPTypeAnswer); err != nil {
 		return fail(err)

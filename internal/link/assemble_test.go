@@ -141,6 +141,7 @@ func FuzzAssembler(f *testing.F) {
 		}
 	})
 }
+
 // TestAssemblerIsNeverSlow feeds hostile packets: every one looks like the start of a keyframe, none ends it.
 func TestAssemblerIsNeverSlow(t *testing.T) {
 	for name, next := range map[string]func(i int) *rtp.Packet{

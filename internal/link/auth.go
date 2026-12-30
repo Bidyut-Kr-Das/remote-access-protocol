@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"sync"
+	"syscall"
 	"time"
 
 	"filippo.io/cpace"
@@ -19,6 +20,7 @@ var (
 	ErrBusy          = errors.New("link: host is busy")
 	ErrLocked        = errors.New("link: too many wrong passwords")
 	ErrVersion       = errors.New("link: the two PCs run different versions")
+	ErrRefused       = errors.New("link: the host hung up") // sharing is off
 	errProtocol      = errors.New("link: unexpected handshake message")
 )
 
@@ -103,6 +105,9 @@ func authViewer(c io.ReadWriter, hostID, password string, offer []byte) ([]byte,
 		return nil, err
 	}
 	msgB, err := readStatus(c, 33)
+	if errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) {
+		return nil, ErrRefused
+	}
 	if err != nil {
 		return nil, err
 	}
