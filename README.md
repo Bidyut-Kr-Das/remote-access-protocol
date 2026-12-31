@@ -7,7 +7,7 @@ RAP lets you see and control one of your Windows PCs from another, a bit like An
 ## Download and install
 
 <!-- release:start -->
-**v3.0.0 is not released yet.** Until it is, the [releases page](https://github.com/Bidyut-Kr-Das/remote-access-protocol/releases) only has the older v1 and v2 programs, which this page does not describe.
+**Latest release: [`v3.0.0`](https://github.com/Bidyut-Kr-Das/remote-access-protocol/releases/tag/v3.0.0)** (2026-12-31) · [release notes](https://github.com/Bidyut-Kr-Das/remote-access-protocol/releases/tag/v3.0.0) · [installer](https://github.com/Bidyut-Kr-Das/remote-access-protocol/releases/download/v3.0.0/RAP-Setup-3.0.0.exe) · [portable rap.exe](https://github.com/Bidyut-Kr-Das/remote-access-protocol/releases/download/v3.0.0/rap.exe) · [checksums](https://github.com/Bidyut-Kr-Das/remote-access-protocol/releases/download/v3.0.0/SHA256SUMS.txt)
 <!-- release:end -->
 
 You need Windows 10 (version 1809 or later) or Windows 11, 64-bit, on both PCs.
